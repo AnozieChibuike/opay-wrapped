@@ -1,6 +1,7 @@
 # Upload only what the build needs. Never statements.
 /*
 !/app
+!/api
 !/build.mjs
 !/package.json
 !/vercel.json

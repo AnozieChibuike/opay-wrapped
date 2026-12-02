@@ -2,6 +2,9 @@ import { parseStatement } from './parse.js';
 import { analyse, dayKey } from './stats.js';
 import { buildSlides, buildCard, cardFacts, money, namer, dateLabel } from './slides.js';
 import { drawCard, PAL } from './card.js';
+import * as music from './music.js';
+import * as store from './store.js';
+import { count, countOnce } from './track.js';
 import { BUS, notes, road, leave, burst, countUp, clearFx, calm } from './fx.js';
 
 const app = document.getElementById('app'), file = document.getElementById('file'), dlg = document.getElementById('person');
@@ -10,12 +13,18 @@ const MN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','D
 const CATS = { person: 'People', pos: 'POS', shop: 'Shops and businesses', data: 'Data', airtime: 'Airtime', card: 'Card payments', bet: 'Betting', betwin: 'Betting payouts', loan: 'Loans', fee: 'Fees', self: 'My own accounts', other: 'Other' };
 const THEMES = { receipt: 'Receipt', danfo: 'Danfo', owambe: 'Owambe' };
 
-// The statement lives only in this variable. Closing the tab erases it.
+// The statement lives only in this variable, unless the user turns on saving (store.js).
 const S = { st: null, s: null, self: new Set(), view: 'land', i: 0, hide: false, names: 'first', on: null, err: '', busy: false, ready: false, q: '', cat: '', day: '', limit: 60 };
 let theme = 'receipt';
 try { const t = localStorage.getItem('theme'); if (THEMES[t]) theme = t; } catch {}
 const setTheme = (t) => { theme = t; document.body.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} };
 setTheme(theme);
+
+const flag = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const setFlag = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+let recents = [], remember = flag('remember') === 'yes';
+async function loadRecents() { try { recents = await store.all(); } catch { recents = []; } if (S.view === 'land' && !S.busy) refresh(); }
+const buzz = (v) => { if (!calm()) try { navigator.vibrate?.(v); } catch {} };
 
 const opts = () => ({ hide: S.hide, names: S.names });
 const slides = () => [...buildSlides(S.s, opts()), buildCard(S.s, opts(), S.on)];
@@ -41,17 +50,21 @@ const madeBy = () => `<footer class="made"><p>Made by 0xagbero</p><div>${LINKS.m
 
 function land() {
   return `<div class="land ${S.busy ? 'busy' : ''}">${theme === 'owambe' ? notes(14) : ''}
-  <p><b>OPay Wrapped.</b> Unofficial and not made by OPay.</p>
+  ${soundBtn('snd')}<p><b>OPay Wrapped.</b> Unofficial and not made by OPay.</p>
   <div class="open"><p class="kicker">${OPEN[theme][0]}</p><h1>${words(OPEN[theme][1])}</h1></div>
   <div class="badge"><b>Your statement never leaves your phone. Turn off your data after loading the page to verify.</b><span id="net" role="status">${netText()}</span></div>
   ${S.err ? `<p class="err" role="alert">${esc(S.err)}</p>` : ''}
   <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span>${LOADING[theme]}` : 'Choose your OPay statement'}</button>
+  <label class="keep"><input type="checkbox" data-c="remember" ${remember ? 'checked' : ''}><span><b>Save my wraps on this phone</b><br>Anyone who uses this phone can open them.</span></label>
+  <img class="tally" hidden data-src="api/count?c=${{ receipt: 'ffffff', danfo: '111111', owambe: 'ffffff' }[theme]}" alt="How many years have been wrapped so far">
+  ${recents.length ? `<section class="recent"><h2>Recent wraps</h2><div class="mini">${recents.map((w) => `<div class="slip"><button data-a="reopen" data-v="${esc(w.id)}"><span class="k">${w.year}</span><b>${esc(w.first)}</b><span>${w.n.toLocaleString()} payments</span><span>Saved ${dateLabel(w.when)}</span></button><button class="del" data-a="forget" data-v="${esc(w.id)}" aria-label="Delete the ${w.year} wrap for ${esc(w.first)}">Delete</button></div>`).join('')}</div><button class="ghost" data-a="forgetall">Delete all saved wraps</button></section>` : ''}
   <p>Pick a look</p>${themeBtns()}
   <h2>How to get your statement</h2>
   <ol><li>Open OPay and go to <b>Transactions</b>.</li><li>Tap <b>Download</b> at the top right.</li><li>Set the time frame to <b>Custom</b>.</li><li>Set the start date to <b>01/01/26</b> and the end date to the most recent date.</li><li>Choose <b>Excel</b> as the file type.</li><li>OPay sends the statement to your email. Download it from there.</li><li>Come back here and upload it.</li></ol>
   
   <p class="small">You need data to get the email. Once the file is on your phone, you can turn your data off.</p>
-  <p class="small">No sign-up and no account. The page is blocked from sending your statement anywhere. Close the tab and your statement is gone.</p>
+  <p class="small">No sign-up and no account. Your statement is read on this phone. It is gone when you close the tab, unless you choose to save it on this phone.</p>
+  <p class="small">We count visits, wraps, shares and the style used. We never collect names, amounts or account numbers.</p>
   ${star()}${madeBy()}
   ${theme === 'danfo' ? road(0, 0) : ''}</div>`;
 }
@@ -74,13 +87,15 @@ const IC = {
   share: '<path d="M12 15V3M7 8l5-5 5 5M5 13v8h14v-8"/>', replay: '<path d="M4 4v6h6"/><path d="M4.5 10a8 8 0 1 1-.5 4"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeoff: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/>',
+  sound: '<path d="M4 9v6h4l6 5V4L8 9z"/><path d="M17.5 8.5a5 5 0 0 1 0 7M20 6a8.5 8.5 0 0 1 0 12"/>', mute: '<path d="M4 9v6h4l6 5V4L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/>',
   pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="M7 4l13 8-13 8z"/>', close: '<path d="M5 5l14 14M19 5L5 19"/>',
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
 const ibtn = (cls, a, icon, label, more = '') => `<button class="${cls}" data-a="${a}" aria-label="${label}" title="${label}" ${more}>${ic(icon)}</button>`;
 
 const namesSel = () => `<select data-c="names" aria-label="How to show names">${[['first', 'First names'], ['full', 'Full names'], ['hide', 'Hide names']].map(([k, v]) => `<option value="${k}" ${S.names === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-const bar = (x, last) => `<div class="bar">${ibtn('x', 'hide', S.hide ? 'eyeoff' : 'eye', S.hide ? 'Show amounts' : 'Hide amounts')}${namesSel()}${x === 'land' && !last ? ibtn('x', 'pause', P.paused ? 'play' : 'pause', P.paused ? 'Play' : 'Pause') : ''}${ibtn('x', x, 'close', x === 'land' ? 'Close and erase statement' : 'Back to story')}</div>`;
+const soundBtn = (cls) => ibtn(cls, 'sound', music.playing() ? 'sound' : 'mute', music.playing() ? 'Turn music off' : 'Turn music on');
+const bar = (x, last) => `<div class="bar">${ibtn('x', 'hide', S.hide ? 'eyeoff' : 'eye', S.hide ? 'Show amounts' : 'Hide amounts')}${namesSel()}${soundBtn('x')}${x === 'land' && !last ? ibtn('x', 'pause', P.paused ? 'play' : 'pause', P.paused ? 'Play' : 'Pause') : ''}${ibtn('x', x, 'close', x === 'land' ? 'Close story' : 'Back to story')}</div>`;
 
 function story() {
   const all = slides(), n = all.length, sl = all[S.i = Math.min(S.i, n - 1)], last = S.i === n - 1;
@@ -92,6 +107,7 @@ function story() {
   <div class="slide" tabindex="0" aria-live="polite">${bodyOf(sl)}${last ? `<div class="opts">
     <label class="big"><input type="checkbox" data-c="hide" ${S.hide ? 'checked' : ''}>Hide naira amounts</label>
     <button class="ghost" data-a="deep">See the deep look</button>
+    <button class="ghost" data-a="caption">Copy a caption</button>
     ${themeBtns()}
     <b>Choose what goes on your card</b>
     ${cardFacts(S.s, opts()).map((f) => `<label><input type="checkbox" data-c="fact" value="${f.id}" ${S.on.has(f.id) ? 'checked' : ''}>${esc(f.l)}${f.priv ? ' (private)' : ''}</label>`).join('')}
@@ -130,9 +146,16 @@ function person(key) {
   dlg.showModal();
 }
 
+// Shows the public count when it can load, and hides it when it cannot.
+function tally() {
+  const i = app.querySelector('.tally');
+  if (!i || !navigator.onLine) return;
+  i.onload = () => { i.hidden = i.naturalWidth < 10; }; i.src = i.dataset.src;
+}
 let was = 0; // last slide, so the bus knows where to drive from
 function render(still) {
   app.classList.toggle('still', !!still);
+  queueMicrotask(tally);
   app.innerHTML = S.view === 'land' ? land() : S.view === 'story' ? story() : deep();
 }
 // Redraw without losing the scroll position.
@@ -145,13 +168,13 @@ function enter() {
   const all = slides(), sl = all[S.i];
   P.t = 0; P.n = all.length; P.total = readTime(sl);
   if (counts(sl)) countUp(document.getElementById('num'), sl.hero);
-  if (S.i === all.length - 1) burst(theme);
+  if (S.i === all.length - 1) { burst(theme); buzz([30, 60, 30, 60, 80]); if (!S.done) { S.done = true; count('finish'); } }
 }
 function go(i) {
   const to = Math.max(0, Math.min(i, slides().length - 1));
   if (to === S.i) return;
   clearFx(); leave(app.firstElementChild, to > S.i ? 'fwd' : 'back');
-  was = S.i; S.i = to; enter();
+  was = S.i; S.i = to; buzz(8); enter();
 }
 
 
@@ -192,6 +215,18 @@ document.addEventListener('click', (e) => {
 document.addEventListener('contextmenu', (e) => { if (inSlide(e)) e.preventDefault(); });
 addEventListener('blur', () => { P.hold = false; });
 
+// Opens a story from a new statement or a saved one.
+function begin(st, self) {
+  S.s = analyse(st, self); S.st = st; S.self = self;
+  S.on = new Set(cardFacts(S.s, opts()).filter((x) => x.def).map((x) => x.id));
+  S.i = 0; S.done = false; S.q = S.cat = S.day = ''; leave(app.firstElementChild, 'fwd'); S.view = 'story'; was = 0; P.paused = calm();
+  if (flag('sound') !== 'off') music.play();
+}
+async function keep() {
+  const w = { id: `${S.st.name}|${S.s.year}`, first: S.s.name.split(' ')[0] || 'Friend', year: S.s.year, n: S.s.nOut, when: new Date(), st: S.st, self: [...S.self] };
+  try { await store.save(w); recents = await store.all(); } catch { toast('This phone could not save the wrap.'); }
+}
+
 async function load(f) {
   if (!f || S.busy) return;
   S.err = ''; S.busy = true; render(true);
@@ -200,15 +235,16 @@ async function load(f) {
     if (f.size > 30e6) throw new Error('This file is too big to be an OPay statement.');
     const bytes = new Uint8Array(await f.arrayBuffer());
     await new Promise((r) => setTimeout(r, 1200)); // let the loading animation play
-    S.st = parseStatement(bytes); S.self = new Set(); S.s = analyse(S.st, S.self);
-    S.on = new Set(cardFacts(S.s, opts()).filter((x) => x.def).map((x) => x.id));
-    S.i = 0; S.q = S.cat = S.day = ''; leave(app.firstElementChild, 'fwd'); S.view = 'story'; was = 0; P.paused = calm();
+    begin(parseStatement(bytes), new Set());
+    if (remember) await keep();
+    count('wrap'); countOnce('firstwrap'); count(theme);
   } catch (e) { S.err = e.message || 'Something went wrong while reading this file.'; }
   S.busy = false; file.value = ''; S.view === 'story' ? enter() : render(); if (S.view === 'story') scrollTo(0, 0);
 }
 async function share() {
   const all = slides(), sl = all[S.i]; if (sl.private) return;
   setPaused(true); // stay on this slide while sharing
+  count('share');
   try {
     const blob = await drawCard(sl, theme, S.i), f = new File([blob], `wrapped-${sl.id}.png`, { type: 'image/png' });
     if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches) {
@@ -218,22 +254,31 @@ async function share() {
     toast('Image saved');
   } catch { toast('We could not make the image. Please try again.'); }
 }
-function erase() { clearFx(); Object.assign(S, { st: null, s: null, self: new Set(), on: null, view: 'land', err: '' }); dlg.innerHTML = ''; render(); }
+function erase() { clearFx(); music.stop(); Object.assign(S, { st: null, s: null, self: new Set(), on: null, view: 'land', err: '' }); dlg.innerHTML = ''; render(); }
 
 const A = {
-  pick: () => file.click(), theme: (v) => { if (v === theme) return; const el = app.firstElementChild; leave(el, 'swap'); document.querySelector('.leaving')?.setAttribute('data-was', theme); setTheme(v); S.view === 'land' ? render() : refresh(); }, hide: () => { S.hide = !S.hide; refresh(); },
+  pick: () => { if (flag('sound') !== 'off') music.unlock(); file.click(); },
+  sound: () => { if (music.playing()) { music.stop(); setFlag('sound', 'off'); } else { music.play(); setFlag('sound', 'on'); } refresh(); },
+  reopen: (id) => { const w = recents.find((x) => x.id === id); if (!w || S.busy) return; music.unlock(); try { begin(w.st, new Set(w.self)); enter(); scrollTo(0, 0); } catch { toast('This saved wrap could not open.'); } },
+  forget: async (id) => { try { await store.remove(id); toast('Deleted'); } catch { toast('Could not delete it. Please try again.'); } loadRecents(); },
+  forgetall: async () => { try { await store.clear(); toast('All saved wraps deleted'); } catch { toast('Could not delete them. Please try again.'); } loadRecents(); },
+  caption: async () => {
+    const s = S.s, t = `My ${s.year} money wrapped: I am ${s.persona[0]}. ${s.nOut.toLocaleString()} payments${s.data.gb ? ` and ${Math.round(s.data.gb)}GB of data` : ''}. Get yours: ${location.origin}`;
+    try { await navigator.clipboard.writeText(t); toast('Caption copied'); } catch { toast('This phone would not copy the caption.'); }
+  }, theme: (v) => { if (v === theme) return; const el = app.firstElementChild; leave(el, 'swap'); document.querySelector('.leaving')?.setAttribute('data-was', theme); setTheme(v); S.view === 'land' ? render() : refresh(); }, hide: () => { S.hide = !S.hide; refresh(); },
   pause: () => setPaused(!P.paused), next: () => go(S.i + 1), prev: () => go(S.i - 1), restart: () => go(0), share, land: erase,
   deep: () => { clearFx(); S.view = 'deep'; S.limit = 60; render(); scrollTo(0, 0); }, story: () => { S.view = 'story'; was = S.i; render(); },
   more: () => { S.limit += 100; document.getElementById('tx').innerHTML = txRows(); },
   day: (v) => { S.day = v; S.limit = 60; document.getElementById('tx').innerHTML = txRows(); document.getElementById('search').scrollIntoView(); },
   clearday: () => { S.day = ''; document.getElementById('tx').innerHTML = txRows(); },
   person, closed: () => dlg.close(),
-  me: (v) => { S.self.has(v) ? S.self.delete(v) : S.self.add(v); S.s = analyse(S.st, S.self); dlg.close(); refresh(); toast('Totals updated'); },
+  me: (v) => { S.self.has(v) ? S.self.delete(v) : S.self.add(v); S.s = analyse(S.st, S.self); dlg.close(); refresh(); toast('Totals updated'); if (recents.some((w) => w.id === `${S.st.name}|${S.s.year}`)) keep(); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a]?.(b.dataset.v); });
 document.addEventListener('change', (e) => {
   const c = e.target.dataset?.c;
-  if (c === 'names') { S.names = e.target.value; refresh(); }
+  if (c === 'remember') { remember = e.target.checked; setFlag('remember', remember ? 'yes' : 'no'); }
+  else if (c === 'names') { S.names = e.target.value; refresh(); }
   else if (c === 'hide') { S.hide = e.target.checked; refresh(); }
   else if (c === 'fact') { e.target.checked ? S.on.add(e.target.value) : S.on.delete(e.target.value); refresh(); }
   else if (c === 'cat') { S.cat = e.target.value; S.limit = 60; document.getElementById('tx').innerHTML = txRows(); }
@@ -251,3 +296,6 @@ const net = () => { const n = document.getElementById('net'); if (n) n.textConte
 addEventListener('online', net); addEventListener('offline', net);
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.serviceWorker.ready.then(() => { S.ready = true; net(); }); }
 render();
+loadRecents();
+countOnce('new');
+count('visit');

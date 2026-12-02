@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
 const FILES = ['index.html', 'style.css', 'manifest.webmanifest', 'icon.svg', 'vendor/fflate.js',
-  ...['main', 'parse', 'stats', 'slides', 'card', 'fx'].map((f) => `js/${f}.js`),
+  ...['main', 'parse', 'stats', 'slides', 'card', 'fx', 'music', 'store', 'track'].map((f) => `js/${f}.js`),
   ...readdirSync('app/fonts').filter((f) => /\.(woff2|css)$/.test(f)).sort().map((f) => `fonts/${f}`)];
 
 const hash = createHash('sha256');
