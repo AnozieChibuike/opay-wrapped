@@ -1,0 +1,11 @@
+# Never commit statements
+*.xlsx
+*.xls
+*.csv
+*.pdf
+dist/
+.vercel/
+node_modules/
+.env*
+.DS_Store
+app/pid

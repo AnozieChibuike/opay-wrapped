@@ -1,0 +1,11 @@
+# Upload only what the build needs. Never statements.
+/*
+!/app
+!/build.mjs
+!/package.json
+!/vercel.json
+*.xlsx
+*.xls
+*.csv
+*.pdf
+app/pid
