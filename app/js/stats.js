@@ -62,8 +62,9 @@ export function analyse(st, extraSelf = new Set()) {
   const rows = st.wallet.filter(inYear).map((r) => classify(r, st.names || st.name, extraSelf))
     .filter((r) => r.cat !== 'internal' && r.cat !== 'returned').sort((a, b) => a.t - b.t);
   if (!rows.length) throw new Error('This statement has no payments we can use.');
-  const real = rows.filter((r) => r.cat !== 'self');
-  const outs = real.filter((r) => r.out), ins = real.filter((r) => r.in);
+  // Money to and from the user's own accounts counts. In rankings, every spelling of their name is one entry.
+  const me = (r) => r.cat === 'self' ? { ...r, key: 'SELF', who: 'You' } : r;
+  const outs = rows.filter((r) => r.out), ins = rows.filter((r) => r.in);
   const pays = outs.filter((r) => r.cat !== 'fee');
   const open = pays.filter((r) => r.cat !== 'bet' && r.cat !== 'loan'); // safe to show friends
   const pick = (...c) => pays.filter((r) => c.includes(r.cat));
@@ -92,14 +93,14 @@ export function analyse(st, extraSelf = new Set()) {
   }
   s.activeDays = cal.size;
 
-  const sent = group(pick('person', 'pos', 'shop'), (r) => r.out);
+  const sent = group(pick('person', 'pos', 'shop', 'self').map(me), (r) => r.out);
   s.topTimes = byN(sent).slice(0, 5); s.topSent = byAmt(sent).slice(0, 5);
   s.people = new Set(pick('person').map((r) => r.key)).size;
-  s.givers = byAmt(group(ins.filter((r) => r.cat === 'person'), (r) => r.in)).slice(0, 5);
+  s.givers = byAmt(group(ins.filter((r) => r.cat === 'person' || r.cat === 'self').map(me), (r) => r.in)).slice(0, 5);
   s.nGivers = new Set(ins.filter((r) => r.cat === 'person').map((r) => r.key)).size;
   s.pos = byN(group(pick('pos', 'shop'), (r) => r.out)).slice(0, 5);
   s.posN = pick('pos', 'shop').length; s.posAmt = sum(pick('pos', 'shop'), (r) => r.out);
-  s.biggest = [...open].sort((a, b) => b.out - a.out).slice(0, 5);
+  s.biggest = [...open].sort((a, b) => b.out - a.out).slice(0, 5).map(me);
 
   const net = (list) => byN(group(list.map((r) => ({ ...r, key: r.net, who: r.net })), (r) => r.out));
   const data = pick('data'), air = pick('airtime');

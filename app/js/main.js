@@ -148,7 +148,7 @@ function txRows() {
 function deep() {
   const s = S.s, mx = Math.max(...s.months.flatMap((m) => [m.out, m.in]), 1);
   const days = [...s.cal.values()].map((c) => c.amt).sort((a, b) => a - b), q = (p) => days[Math.floor(days.length * p)] || 0, a = q(0.5), b = q(0.85);
-  const cats = {}; for (const r of s.rows) if (r.out && r.cat !== 'self') cats[r.cat] = (cats[r.cat] || 0) + r.out;
+  const cats = {}; for (const r of s.rows) if (r.out) cats[r.cat] = (cats[r.cat] || 0) + r.out;
   return `<div class="deep"><div>${bar('story')}<h1>Deep look at ${s.year}</h1>
   <div class="two"><section><h2>Month by month</h2><p class="key"><i style="background:#210F60"></i>Went out<i style="background:#1DAF87"></i>Came in</p>
   ${s.months.map((m, k) => `<div class="mrow"><span>${MN[k]}</span><div><i class="o" style="width:${m.out / mx * 100}%"></i><i class="i" style="width:${m.in / mx * 100}%"></i></div><b><span class="inn">In ${money(m.in, S.hide)}</span><br>Out ${money(m.out, S.hide)}</b></div>`).join('')}</section>
