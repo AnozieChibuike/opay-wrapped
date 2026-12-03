@@ -25,18 +25,18 @@ function sheetRows(xml, shared) {
 }
 
 const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-function toDate(s) {
+export function toDate(s) {
   const m = /^(\d{1,2})\s+([A-Za-z]{3})\w*\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(s).trim());
   if (!m) return null;
   const mo = MON.indexOf(m[2].toLowerCase());
   return mo < 0 ? null : new Date(+m[3], mo, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
 }
-const num = (s) => { const n = parseFloat(String(s ?? '').replace(/[₦,\s]/g, '')); return Number.isFinite(n) ? Math.abs(n) : 0; };
+export const num = (s) => { const n = parseFloat(String(s ?? '').replace(/[₦,\s]/g, '')); return Number.isFinite(n) ? Math.abs(n) : 0; };
 
 export function parseStatement(bytes) {
   let files;
   try { files = unzipSync(bytes, { filter: (f) => /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(f.name) && f.originalSize < 150e6 }); }
-  catch { throw new Error('We could not open this file. Export your statement from OPay as an Excel (.xlsx) file and try again.'); }
+  catch { throw new Error('We could not open this file. Download your statement from OPay as Excel (.xlsx) or PDF and try again.'); }
   const shared = files['xl/sharedStrings.xml']
     ? [...strFromU8(files['xl/sharedStrings.xml']).matchAll(/<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>/g)].map((m) => texts(m[1])) : [];
   const out = { name: '', wallet: [], savings: [] };

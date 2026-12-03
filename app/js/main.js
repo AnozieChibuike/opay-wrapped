@@ -1,4 +1,5 @@
 import { parseStatement } from './parse.js';
+import { parsePdf } from './pdf.js';
 import { analyse, dayKey } from './stats.js';
 import { buildSlides, buildCard, cardFacts, money, namer, dateLabel } from './slides.js';
 import { drawCard, PAL } from './card.js';
@@ -54,13 +55,13 @@ function land() {
   <div class="open"><p class="kicker">${OPEN[theme][0]}</p><h1>${words(OPEN[theme][1])}</h1></div>
   <div class="badge"><b>Your statement never leaves your phone. Turn off your data after loading the page to verify.</b><span id="net" role="status">${netText()}</span></div>
   ${S.err ? `<p class="err" role="alert">${esc(S.err)}</p>` : ''}
-  <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span>${LOADING[theme]}` : 'Choose your OPay statement'}</button>
+  <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span><span id="prog" role="status">${LOADING[theme]}</span>` : 'Choose your OPay statement'}</button>
   <label class="keep"><input type="checkbox" data-c="remember" ${remember ? 'checked' : ''}><span><b>Save my wraps on this phone</b><br>Anyone who uses this phone can open them.</span></label>
   <img class="tally" hidden data-src="api/count?c=${{ receipt: 'ffffff', danfo: '111111', owambe: 'ffffff' }[theme]}" alt="How many years have been wrapped so far">
   ${recents.length ? `<section class="recent"><h2>Recent wraps</h2><div class="mini">${recents.map((w) => `<div class="slip"><button data-a="reopen" data-v="${esc(w.id)}"><span class="k">${w.year}</span><b>${esc(w.first)}</b><span>${w.n.toLocaleString()} payments</span><span>Saved ${dateLabel(w.when)}</span></button><button class="del" data-a="forget" data-v="${esc(w.id)}" aria-label="Delete the ${w.year} wrap for ${esc(w.first)}">Delete</button></div>`).join('')}</div><button class="ghost" data-a="forgetall">Delete all saved wraps</button></section>` : ''}
   <p>Pick a look</p>${themeBtns()}
   <h2>How to get your statement</h2>
-  <ol><li>Open OPay and go to <b>Transactions</b>.</li><li>Tap <b>Download</b> at the top right.</li><li>Set the time frame to <b>Custom</b>.</li><li>Set the start date to <b>01/01/26</b> and the end date to the most recent date.</li><li>Choose <b>Excel</b> as the file type.</li><li>OPay sends the statement to your email. Download it from there.</li><li>Come back here and upload it.</li></ol>
+  <ol><li>Open OPay and go to <b>Transactions</b>.</li><li>Tap <b>Download</b> at the top right.</li><li>Set the time frame to <b>Custom</b>.</li><li>Set the start date to <b>01/01/26</b> and the end date to the most recent date.</li><li>Choose <b>Excel</b> or <b>PDF</b> as the file type.</li><li>OPay sends the statement to your email. Download it from there.</li><li>Come back here and upload it.</li></ol>
   
   <p class="small">You need data to get the email. Once the file is on your phone, you can turn your data off.</p>
   <p class="small">No sign-up and no account. Your statement is read on this phone. It is gone when you close the tab, unless you choose to save it on this phone.</p>
@@ -231,11 +232,13 @@ async function load(f) {
   if (!f || S.busy) return;
   S.err = ''; S.busy = true; render(true);
   try {
-    if (!/\.xlsx$/i.test(f.name)) throw new Error('Please choose an Excel file that ends in .xlsx.');
+    if (!/\.(xlsx|pdf)$/i.test(f.name)) throw new Error('Please choose an Excel (.xlsx) or PDF (.pdf) file.');
     if (f.size > 30e6) throw new Error('This file is too big to be an OPay statement.');
     const bytes = new Uint8Array(await f.arrayBuffer());
     await new Promise((r) => setTimeout(r, 1200)); // let the loading animation play
-    begin(parseStatement(bytes), new Set());
+    const pdf = bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70; // starts with %PDF
+    const st = pdf ? await parsePdf(bytes, (n, all) => { const p = document.getElementById('prog'); if (p && n % 5 === 0) p.textContent = `Reading page ${n} of ${all}`; }) : parseStatement(bytes);
+    begin(st, new Set());
     if (remember) await keep();
     count('wrap'); countOnce('firstwrap'); count(theme);
   } catch (e) { S.err = e.message || 'Something went wrong while reading this file.'; }
