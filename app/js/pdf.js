@@ -1,6 +1,6 @@
-// Reads OPay, Kuda, PalmPay and GTBank PDF statements on the phone. Gives the same result as parse.js does for Excel.
-import { UNKNOWN, num, toDate } from './parse.js';
-import { checkTotals, gtNames, gtRow, kudaDate, kudaRow, palmDate, palmRow } from './banks.js';
+// Reads OPay, Kuda, PalmPay, GTBank and Moniepoint PDF statements on the phone. Gives the same result as parse.js does for Excel.
+import { UNKNOWN, moniShort, num, toDate } from './parse.js';
+import { checkTotals, gtNames, gtRow, kudaDate, kudaRow, moniDate, palmDate, palmRow } from './banks.js';
 import { findHead, readTable } from './table.js';
 
 const DATE = /^\d{1,2} [A-Za-z]{3} \d{4} \d{1,2}:\d{2}/;
@@ -33,7 +33,8 @@ export function parsePages(pages) {
   if (has(/^to\/from$/i) && has(/^date\/time$/i)) return parseKudaPages(pages);
   if (has(/^transaction detail$/i) && has(/^money in \(ngn\)$/i)) return parsePalmPages(pages);
   if (has(COLS[0][1]) && has(/^balance after/i)) return parseOpayPages(pages);
-  if (has(/terminal id/i) && has(/^settlement/i)) throw new Error('We cannot read Moniepoint PDFs yet. Please choose Excel when you download your Moniepoint statement.');
+  if (has(/^narration$/i) && has(/^reference$/i) && has(/_(DEBIT|CREDIT)_\d+$/)) return parseMoniPages(pages);
+  if (has(/terminal id/i) && has(/^settlement/i)) throw new Error('We cannot read this kind of Moniepoint PDF yet. Please choose Excel when you download your Moniepoint statement.');
   if (pages[0].some((i) => /^customer statement$/i.test(i.s)) && pages[0].some((i) => /guaranty trust bank/i.test(i.s))) return parseGtPages(pages);
   throw new Error(UNKNOWN);
 }
@@ -126,6 +127,41 @@ function parseGtPages(pages) {
   const w = st.name.replace(/,/g, '').split(/\s+/);
   if (w.length > 1 && !/\b(ltd|limited|ventures?|enterprises?|stores?|global|services?|company|nig|plc)\b/i.test(st.name)) st.name = [...w.slice(1), w[0]].join(' ');
   return st;
+}
+
+function parseMoniPages(pages) {
+  const st = { bank: 'moniepoint', acct: '', name: '', wallet: [], savings: [], seen: [] }, first = pages[0], list = [];
+  const bad = () => new Error('We could not read every payment in this Moniepoint statement, so the totals would be wrong. Please download it again and retry.');
+  const beside = (re) => { const l = first.find((i) => re.test(i.s)); return (l && first.filter((i) => i.x > l.x + l.w && i.x < l.x + 250 && Math.abs(i.y - l.y) < 4).sort((a, b) => a.x - b.x)[0]?.s) || ''; };
+  st.name = beside(/^(business|account) name$/i); st.acct = beside(/^account number$/i).replace(/\D/g, '');
+  const head = first.find((i) => /^narration$/i.test(i.s)), kobo = (s) => Math.round((/^-/.test(s) ? -1 : 1) * num(s) * 100);
+  const cols = head && [['t', /^date$/i], ['desc', /^narration$/i], ['ref', /^reference$/i], ['dr', /^debit$/i], ['cr', /^credit$/i], ['bal', /^balance$/i]].map(([k, re]) => [k, first.find((i) => re.test(i.s) && Math.abs(i.y - head.y) < 4)?.x]);
+  if (!cols || cols.some((c) => c[1] === undefined)) throw bad();
+  const cash = /^-?[\d,]+\.\d\d$/, colOf = (i) => { let c = ''; for (const [n, x] of cols) if (i.x >= x - 5) c = n; return c; };
+  // In the summary each label takes two lines, with its amount beside them.
+  const want = {};
+  for (const v of first.filter((i) => i.y > head.y + 4 && cash.test(i.s))) {
+    const label = first.filter((i) => i.x < v.x && i.x > v.x - 70 && Math.abs(i.y - v.y) < 7).sort((a, b) => b.y - a.y).map((i) => i.s).join(' ');
+    const k = [['open', /opening/i], ['close', /closing/i], ['dr', /debit/i], ['cr', /credit/i]].find((x) => x[1].test(label))?.[0];
+    if (k) want[k] = kobo(v.s);
+  }
+  // A page break can cut a payment in half, so lay the pages end to end as one long sheet.
+  // Pages are about 703 high with text from 665 down to 35, so 640 leaves one normal line between two pages.
+  const body = pages.flatMap((p, n) => p.filter((i) => n || i.y < head.y - 4).map((i) => ({ ...i, y: i.y - n * 640, c: colOf(i) }))).sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows = body.filter((i) => i.c === 'bal' && cash.test(i.s)).map((i) => ({ y: i.y, t: [], desc: [], ref: [], dr: [], cr: [], bal: [] }));
+  // Text is centred on its amounts, so each piece belongs to the nearest row.
+  let k = 0;
+  for (const i of body) {
+    while (k + 1 < rows.length && Math.abs(rows[k + 1].y - i.y) < Math.abs(rows[k].y - i.y)) k++;
+    if (rows[k] && Math.abs(rows[k].y - i.y) < 32) rows[k][i.c]?.push(i.s); else if (i.c === 't') throw bad();
+  }
+  for (const r of rows) {
+    const t = moniDate(r.t.join(''));
+    if (!t || r.bal.length !== 1 || r.dr.length !== 1 || r.cr.length !== 1) throw bad();
+    const desc = r.desc.reduce((a, b) => (!a ? b : /^\//.test(b) || /[A-Z]{2}-$/.test(a) ? a + b : `${a} ${b}`), "");
+    list.push({ t, dr: kobo(r.dr[0]), cr: kobo(r.cr[0]), bal: kobo(r.bal[0]), desc, ref: r.ref.join('') });
+  }
+  return moniShort(st, list, want);
 }
 
 function parseOpayPages(pages) {

@@ -51,7 +51,7 @@ const HOW = {
   opay: ['Open OPay and go to <b>Transactions</b>.', 'Tap <b>Download</b> at the top right.', 'Set the time frame to <b>Custom</b>.', 'Set the start date to <b>01/01/26</b> and the end date to the most recent date.', 'Choose <b>Excel</b> or <b>PDF</b> as the file type.', 'OPay sends the statement to your email. Download it from there.', END],
   kuda: ['Open Kuda and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b> or <b>PDF</b>.', 'Download the statement to your phone.', END],
   palmpay: ['Open PalmPay and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>PDF</b>.', 'Download the statement to your phone.', END],
-  moniepoint: ['Open Moniepoint and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b>. We cannot read Moniepoint PDFs yet.', 'Download the statement to your phone.', END],
+  moniepoint: ['Open Moniepoint and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b> or <b>PDF</b>. If your PDF is not accepted, use Excel.', 'Download the statement to your phone.', END],
   gtbank: ['Request your <b>account statement</b> from GTBank, in the app or online.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>PDF</b>.', 'Download the statement to your phone.', END],
 };
 const OPEN = { receipt: ['Your year in money', 'Where your money go?'], danfo: ['Enter with your change', 'Your money took a trip'], owambe: ['Wrapped for the celebrant', 'Who did you spray this year?'] };

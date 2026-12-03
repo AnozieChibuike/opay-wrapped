@@ -104,6 +104,39 @@ export function moniRow(st, { t, type, amt, dr, cr, before, after, fee, to, toBa
   return true;
 }
 
+const NGBANKS = /\s+(moniepoint(?: mfb)?|opay|palm ?pay|kuda(?: \w+)*|united bank for africa|uba|access bank(?: \w+)?|zenith bank(?: plc)?|first bank(?: of nigeria)?|gtbank(?: plc)?|guaranty trust bank|wema bank|alat|fcmb|first city monument bank|fidelity bank|sterling bank|polaris bank|union bank(?: of nigeria)?|ecobank(?: \w+)?|stanbic ibtc(?: bank)?|keystone bank|unity bank|providus bank|jaiz bank|fairmoney(?: \w+)*|safe haven(?: \w+)*|carbon|smartcash\b.*|momo\b.*|[\w-]+ (?:bank|mfb|microfinance bank|psb)(?: plc)?)$/i;
+// fee is the part of "out" that was the bank's charge.
+export function moniShortRow(st, { t, inn, out, fee, desc }) {
+  const text = tidy(desc).replace(/\/(TRF|ATP|DTP)\|.*$/, '');
+  const add = (d, o = out - fee) => st.wallet.push({ t, d, out: o, in: inn });
+  st.seen.push({ in: inn, out });
+  if (fee >= out) fee = 0;
+  if (fee) add('Transfer fee | Moniepoint', fee);
+  const own = (n) => { const a = words(st.name), b = words(n); return b.length > 1 && b.every((x) => a.includes(x)); };
+  const net = /\b(MTN|AIRTEL|GLO|9MOBILE|ETISALAT|T2)\b/i.exec(text)?.[0].toUpperCase() || 'Moniepoint', b = BET.exec(text);
+  let m;
+  if (/^stamp duty/i.test(text)) return add('Stamp Duty');
+  if (/^(value added tax|vat\b)/i.test(text)) return add('VAT');
+  if (/^sms alert/i.test(text)) return add('SMS alert charge');
+  if (/^electronic money transfer levy|^emtl/i.test(text)) return add('Electronic Money Transfer Levy');
+  if (/^(reversal|reversed|refund)\b/i.test(text) && inn) return add('Payment returned');
+  if (/rewards? cashout|^cashback/i.test(text) && inn) return add(`Cashback | ${text}`);
+  if (/^airtime/i.test(text)) return add(`Airtime | - | ${net}`);
+  if (/^data purchase/i.test(text)) return add(`Mobile Data | - | ${net}`);
+  if (/^(mobile|web|pos|atm|card) (purchase|withdrawal)|^cash withdrawal/i.test(text) && out) return add('Card Payment | Moniepoint');
+  if (out) {
+    m = /^transfer to (.+)$/i.exec(text) || (/\*{3,}\d+$/.test(text) && /\sTO\s+(.+)$/.exec(text));
+    if (m) {
+      const n = m[1].replace(/\s*\*+\d+$/, ''), bank = NGBANKS.exec(n);
+      return add(`Transfer to ${(bank ? n.slice(0, bank.index) : n).replace(/^MFY \/ /, "")} | ${bank?.[1] || 'Moniepoint'}`);
+    }
+    if (own(text)) return add(`Transfer to ${text}`);
+    return add(b ? `Betting | - | ${b[0].replace(/\s/g, '').toUpperCase()}` : 'Payment (name not shown)');
+  }
+  m = /^transfer from (.+)$/i.exec(text) || /\s-\s+FROM\s+(.+)$/.exec(text) || /(?:^|\/)([^/:|]*[a-z][^/:|]*):\d{10}\b/i.exec(text) || /\|\s*([^|/]+)$/.exec(text) || (/\*{3,}\d+$/.test(text) && /^(.+?)\sTO\s/.exec(text));
+  add(m ? `Transfer from ${tidy(m[1])} | Moniepoint` : 'Bank transfer (name not shown)');
+}
+
 // GTBank prints a date with no time, but the 30 digit bank transfer number holds one: bank code, then YYMMDDHHMMSS.
 export function gtTime(t, desc) {
   for (const m of desc.matchAll(/\d{6}(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(?=\d{6})/g)) {

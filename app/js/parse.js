@@ -1,8 +1,8 @@
 // Reads an OPay, Kuda or Moniepoint .xlsx statement. Pure functions: no network, no storage.
 import { unzipSync, strFromU8 } from '../vendor/fflate.js';
-import { checkTotals, kudaDate, kudaRow, moniDate, moniRow } from './banks.js';
+import { checkTotals, kudaDate, kudaRow, moniDate, moniRow, moniShortRow } from './banks.js';
 
-export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF), PalmPay (PDF), Moniepoint (Excel) and GTBank (PDF).';
+export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF), PalmPay (PDF), Moniepoint (Excel or PDF) and GTBank (PDF).';
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unxml = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) =>
@@ -79,6 +79,41 @@ function parseMoniepoint(rows, h) {
   return st;
 }
 
+// Moniepoint's shorter layout: one Narration column, one Balance column.
+const moniBad = () => new Error('We could not read every payment in this Moniepoint statement, so the totals would be wrong. Please download it again and retry.');
+function parseMoniepointShort(rows, h) {
+  const st = { bank: 'moniepoint', acct: '', name: '', wallet: [], savings: [], seen: [] };
+  const beside = (re) => { for (const r of rows.slice(0, h)) { const i = r.findIndex((c) => re.test(String(c || '').trim())); if (i >= 0) return String(r.slice(i + 1).find((c) => c) || ''); } return ''; };
+  st.name = beside(/^account name:?$/i).trim(); st.acct = beside(/^account number:?$/i).replace(/\D/g, '');
+  const kobo = (v) => { const s = String(v ?? '').replace(/[₦,\s]/g, ''); return /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(s) ? Math.round(+s * 100) : NaN; };
+  const at = Object.fromEntries([['t', /^date$/i], ['desc', /^narration$/i], ['ref', /^reference$/i], ['dr', /^debit/i], ['cr', /^credit/i], ['bal', /^balance/i]].map(([k, re]) => [k, rows[h].findIndex((c) => re.test(String(c || '').trim()))]));
+  const list = [];
+  for (const r of rows.slice(h + 1)) {
+    const dr = kobo(r[at.dr]), cr = kobo(r[at.cr]), bal = kobo(r[at.bal]), t = moniDate(r[at.t]);
+    if (!String(r[at.t] || '').trim() && !dr && !cr && Number.isNaN(bal)) continue; // blank row or a note
+    if (!t || [dr, cr, bal].some(Number.isNaN)) throw moniBad();
+    list.push({ t, dr, cr, bal, desc: String(r[at.desc] || ''), ref: String(r[at.ref] || '') });
+  }
+  return moniShort(st, list, { open: kobo(beside(/^opening balance:?$/i)), close: kobo(beside(/^closing balance:?$/i)), dr: kobo(beside(/^total debits?:?$/i)), cr: kobo(beside(/^total credits?:?$/i)) });
+}
+
+// Proves and adds the rows of the short layout, from Excel or PDF. Amounts are in kobo.
+export function moniShort(st, list, want) {
+  if (!list.length) throw new Error('This Moniepoint statement has no payments in it. Download it again with a longer date range.');
+  // Payments in the same second are printed in any order. So instead of going line by line, match every balance
+  // after a payment with the balance before another one. Only the opening and closing balances may be left over.
+  const left = new Map();
+  const add = (k, n) => left.set(k, (left.get(k) || 0) + n);
+  add(want.open, 1); add(want.close, -1);
+  for (const r of list) { add(r.bal, 1); add(r.bal - r.cr + r.dr, -1); }
+  const sum = (k) => list.reduce((n, r) => n + r[k], 0);
+  if ([...left.values()].some(Boolean) || sum('dr') !== want.dr || sum('cr') !== want.cr) throw moniBad();
+  // VAT is 7.5% of the transfer fee, and the fee itself is hidden inside the transfer amount.
+  const base = (s) => s.replace(/_DEBIT_\d+$/, ''), vat = new Map(list.filter((r) => /^value added tax/i.test(r.desc) && r.dr).map((r) => [base(r.ref), Math.round(r.dr / 0.075)]));
+  for (const r of list) if (r.dr || r.cr) moniShortRow(st, { t: r.t, inn: r.cr / 100, out: r.dr / 100, fee: /_DEBIT_0$/.test(r.ref) ? (vat.get(base(r.ref)) || 0) / 100 : 0, desc: r.desc });
+  return st;
+}
+
 export function parseStatement(bytes) {
   let files;
   try { files = unzipSync(bytes, { filter: (f) => /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(f.name) && f.originalSize < 150e6 }); }
@@ -92,6 +127,8 @@ export function parseStatement(bytes) {
     if (rows.some((r) => r.some((c) => /^to\/from$/i.test(c || '')) && r.some((c) => /^category$/i.test(c || '')))) return parseKuda(rows);
     const mh = rows.findIndex((r) => r.some((c) => /^settlement debit/i.test(c || '')) && r.some((c) => /^balance before/i.test(c || '')));
     if (mh >= 0) return parseMoniepoint(rows, mh);
+    const sh = rows.findIndex((r) => [/^date$/i, /^narration$/i, /^reference$/i, /^debit/i, /^credit/i, /^balance/i].every((re) => r.some((c) => re.test(String(c || '').trim()))));
+    if (sh >= 0 && rows.slice(sh + 1).some((r) => r.some((c) => /_(DEBIT|CREDIT)_\d+$/.test(c || '')))) return parseMoniepointShort(rows, sh);
     const h = rows.findIndex((r) => r.some((c) => /trans\.?\s*date/i.test(c || '')));
     if (h < 0) continue;
     const head = rows[h].map((c) => String(c || ''));

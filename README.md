@@ -26,7 +26,7 @@ You can hide amounts or names. Betting and loan slides are marked private and ha
 | OPay | Yes | Yes |
 | Kuda | Yes | Yes |
 | PalmPay | No | Yes |
-| Moniepoint | Yes (new, not yet tested on a real statement with transactions) | No |
+| Moniepoint | Yes (short and long layouts; the long one is not yet tested with real payments) | Short layout only |
 | GTBank | No | Yes |
 
 PDFs with a password cannot be read. Remove the password first.
