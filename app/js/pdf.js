@@ -1,5 +1,6 @@
-// Reads an OPay PDF statement on the phone. Gives the same result as parse.js does for Excel.
-import { num, toDate } from './parse.js';
+// Reads OPay, Kuda and PalmPay PDF statements on the phone. Gives the same result as parse.js does for Excel.
+import { UNKNOWN, num, toDate } from './parse.js';
+import { checkTotals, kudaDate, kudaRow, palmDate, palmRow } from './banks.js';
 
 const DATE = /^\d{1,2} [A-Za-z]{3} \d{4} \d{1,2}:\d{2}/;
 const COLS = [['date', /^trans\.?\s*(time|date)/i], ['value', /^value date/i], ['desc', /^description/i], ['debit', /^debit\s*(\(|$)/i], ['credit', /^credit\s*(\(|$)/i], ['bal', /^balance after/i], ['chan', /^channel/i], ['ref', /^transaction ref/i]];
@@ -19,8 +20,86 @@ export async function readPages(doc, onPage = () => {}) {
   return pages;
 }
 
+// Works out the bank from the table headings.
 export function parsePages(pages) {
-  const out = { name: '', wallet: [], savings: [] }, want = { wallet: 0, savings: 0 };
+  const has = (re) => pages.slice(0, 3).some((p) => p.some((i) => re.test(i.s)));
+  if (!pages.some((p) => p.length)) throw new Error('This PDF has no readable text. A scanned or photographed copy will not work. Download the statement from your bank app.');
+  if (has(/^to\/from$/i) && has(/^date\/time$/i)) return parseKudaPages(pages);
+  if (has(/^transaction detail$/i) && has(/^money in \(ngn\)$/i)) return parsePalmPages(pages);
+  if (has(COLS[0][1]) && has(/^balance after/i)) return parseOpayPages(pages);
+  throw new Error(UNKNOWN);
+}
+
+const MONEY = /^₦?\s*[\d,]+\.\d\d$/;
+const below = (items, l, dx = 14) => items.filter((i) => Math.abs(i.x - l.x) < dx && i.y < l.y && l.y - i.y < 24).sort((a, b) => b.y - a.y)[0]?.s || '';
+
+function parseKudaPages(pages) {
+  const st = { bank: 'kuda', acct: '', name: '', wallet: [], savings: [], seen: [] };
+  const first = pages[0], an = first.find((i) => /^account number$/i.test(i.s));
+  if (an) { st.acct = below(first, an).replace(/\D/g, ''); st.name = first.filter((i) => i.x < an.x - 60 && Math.abs(i.y - an.y) < 22).sort((a, b) => b.y - a.y)[0]?.s || ''; }
+  let cols = null, done = false, want = null;
+  for (const all of pages) {
+    const items = all.filter((i) => !/all rights reserved|licensed by the central|commercial avenue|^page \d+ of/i.test(i.s));
+    const head = items.find((i) => /^category$/i.test(i.s) && items.some((x) => /^to\/from$/i.test(x.s) && Math.abs(x.y - i.y) < 4));
+    let from = cols ? Infinity : -1, to = -Infinity;
+    if (head && !cols) {
+      cols = [['t', /^date\/time$/i], ['inn', /^money in$/i], ['out', /^money out$/i], ['cat', /^category$/i], ['who', /^to\/from$/i], ['desc', /^description$/i], ['bal', /^balance$/i]].map(([k, re]) => [k, items.find((i) => re.test(i.s) && Math.abs(i.y - head.y) < 4)?.x]);
+      if (cols.some((c) => c[1] === undefined)) throw new Error(UNKNOWN);
+      from = head.y - 4;
+      // The summary box just above the table holds the totals for the same payments.
+      const mi = items.filter((i) => /^money in$/i.test(i.s) && i.y > head.y + 4).sort((a, b) => a.y - b.y)[0], mo = items.filter((i) => /^money out$/i.test(i.s) && i.y > head.y + 4).sort((a, b) => a.y - b.y)[0];
+      if (mi && mo) want = [num(below(items, mi)), num(below(items, mo))];
+    }
+    if (!cols || done) continue;
+    // The savings pockets start with another summary box.
+    const end = items.filter((i) => /^opening balance$/i.test(i.s) && i.y < from).sort((a, b) => b.y - a.y)[0];
+    if (end) { to = end.y + 4; done = true; }
+    const body = items.filter((i) => i.y < from && i.y > to);
+    const colOf = (i) => { if (i.x > cols[5][1] + 60 && /^₦/.test(i.s)) return 'bal'; let c = ''; for (const [n, at] of cols) if (i.x >= at - 5) c = n; return c === 'bal' ? 'desc' : c; };
+    const rows = body.filter((i) => /^\d\d\/\d\d\/\d\d\b/.test(i.s) && i.x < cols[1][1] - 10).sort((a, b) => b.y - a.y);
+    rows.forEach((r, n) => {
+      const floor = Math.max(rows[n + 1]?.y + 4 || -Infinity, r.y - 110), c = { t: [], inn: [], out: [], cat: [], who: [], desc: [], bal: [] };
+      for (const i of body.filter((x) => x.y <= r.y + 3 && x.y > floor).sort((a, b) => b.y - a.y || a.x - b.x)) c[colOf(i)]?.push(i.s);
+      const t = kudaDate(c.t.slice(0, 2).join(' ')), val = (k) => { const s = c[k].find((x) => MONEY.test(x)); return s ? num(s) : 0; };
+      if (t) kudaRow(st, { t, inn: val('inn'), out: val('out'), cat: c.cat.join(' '), who: c.who.join(' '), desc: c.desc.join(' ') });
+    });
+  }
+  if (want) checkTotals(st, ...want);
+  if (!st.wallet.length) throw new Error('This Kuda statement has no payments in it.');
+  return st;
+}
+
+function parsePalmPages(pages) {
+  const st = { bank: 'palmpay', acct: '', name: '', wallet: [], savings: [], seen: [] }, first = pages[0];
+  const beside = (re, dy) => { const l = first.find((i) => re.test(i.s)); return l ? first.filter((i) => i !== l && i.x > l.x + 30 && i.x < l.x + 300 && Math.abs(i.y - l.y) < dy).sort((a, b) => b.y - a.y || a.x - b.x).map((i) => i.s).join(' ') : ''; };
+  st.name = beside(/^name$/i, 7); st.acct = beside(/^account number$/i, 4).replace(/\D/g, '');
+  const total = (re) => { const l = first.find((i) => re.test(i.s)), v = l && first.find((i) => i.x > l.x && i.x < l.x + 200 && Math.abs(i.y - l.y) < 4 && /^₦/.test(i.s)); return v ? num(v.s) : 0; };
+  let cols = null, dates = 0;
+  for (const items of pages) {
+    const h = items.find((i) => /^transaction detail$/i.test(i.s));
+    if (h) cols = [['t', /^transaction date$/i], ['desc', /^transaction detail$/i], ['inn', /^money in \(ngn\)$/i], ['out', /^money out \(ngn\)$/i], ['id', /^transaction id$/i]].map(([k, re]) => [k, items.find((i) => re.test(i.s) && Math.abs(i.y - h.y) < 4)?.x]);
+    if (!cols || cols.some((c) => c[1] === undefined)) continue;
+    const top = h ? h.y - 4 : Infinity, body = items.filter((i) => i.y < top);
+    const colOf = (x) => { let c = ''; for (const [n, at] of cols) if (x >= at - 5) c = n; return c; };
+    const rows = body.filter((i) => colOf(i.x) === 't' && /^\d\d\/\d\d\/\d{4} /.test(i.s)).map((i) => ({ y: i.y, t: palmDate(i.s), lines: [], amt: 0 }));
+    dates += rows.length;
+    // Text is centred on its date, so each piece belongs to the nearest date.
+    for (const i of body.sort((a, b) => b.y - a.y || a.x - b.x)) {
+      const c = colOf(i.x), r = rows.reduce((a, b) => (!a || Math.abs(b.y - i.y) < Math.abs(a.y - i.y) ? b : a), null);
+      if (!r || Math.abs(r.y - i.y) > 14) continue;
+      if (c === 'desc') r.lines.push(i.s);
+      else if ((c === 'inn' || c === 'out') && /^[+-]?[\d,]+(\.\d+)?$/.test(i.s)) r.amt = (c === 'out' ? -1 : 1) * num(i.s);
+    }
+    for (const r of rows) if (r.t && r.lines.length) palmRow(st, { t: r.t, amt: r.amt, desc: r.lines.join(' ') });
+  }
+  if (dates !== st.seen.length) throw new Error('We could not read every payment in this PalmPay statement, so the totals would be wrong. Please download it again and retry.');
+  checkTotals(st, total(/^total money in$/i), total(/^total money out$/i));
+  if (!st.wallet.length) throw new Error('This PalmPay statement has no payments in it.');
+  return st;
+}
+
+function parseOpayPages(pages) {
+  const out = { bank: 'opay', acct: '', name: '', wallet: [], savings: [] }, want = { wallet: 0, savings: 0 };
   let cols = null, list = 'wallet', carry = [], last = null;
   for (const items of pages) {
     // Table heading: find where each column starts.
@@ -31,6 +110,8 @@ export function parsePages(pages) {
     }
     const label = items.find((i) => /^account name$/i.test(i.s));
     if (label) out.name ||= items.filter((i) => Math.abs(i.x - label.x) < 4 && i.y < label.y).sort((a, b) => b.y - a.y)[0]?.s || '';
+    const no = items.find((i) => /^account number$/i.test(i.s));
+    if (no) out.acct ||= (items.filter((i) => Math.abs(i.x - no.x) < 4 && i.y < no.y).sort((a, b) => b.y - a.y)[0]?.s || '').replace(/\D/g, '');
     const titles = items.filter((i) => /^(wallet|savings|owealth) account$/i.test(i.s)).sort((a, b) => b.y - a.y);
     const sectionAt = (y) => { const t = titles.filter((x) => x.y > y).pop(); return t ? (/wallet/i.test(t.s) ? 'wallet' : 'savings') : list; };
     for (const i of items.filter((x) => /^(debit|credit) count$/i.test(x.s))) {
@@ -74,7 +155,7 @@ export function parsePages(pages) {
     if (titles.length) list = /wallet/i.test(titles[titles.length - 1].s) ? 'wallet' : 'savings';
   }
   for (const n of ['wallet', 'savings']) out[n] = out[n].filter((r) => r.d);
-  if (!out.wallet.length) throw new Error('We found no OPay payments in this PDF. Check that it is your OPay statement. A scanned or photographed copy will not work.');
+  if (!out.wallet.length) throw new Error('This OPay statement has no payments in it.');
   // The statement prints how many payments it has, so a bad read is caught here.
   if (want.wallet && Math.abs(out.wallet.length - want.wallet) > want.wallet * 0.01) throw new Error('We could not read every payment in this PDF. Please download the Excel version and try that.');
   return out;
@@ -88,9 +169,9 @@ export async function parsePdf(bytes, onPage) {
   try {
     let doc;
     try { doc = await task.promise; } catch (e) {
-      throw new Error(e?.name === 'PasswordException' ? 'This PDF has a password. Please use the Excel version.' : 'We could not open this PDF. Download it from OPay again and retry.');
+      throw new Error(e?.name === 'PasswordException' ? 'This PDF has a password, so we cannot read it. Remove the password or use an Excel copy.' : 'We could not open this PDF. It may be damaged. Download it again and retry.');
     }
-    if (doc.numPages > 1500) throw new Error('This PDF is too long to be an OPay statement for one year.');
+    if (doc.numPages > 1500) throw new Error('This PDF is too long to be a statement for one year.');
     return parsePages(await readPages(doc, onPage));
   } finally { task.destroy(); }
 }

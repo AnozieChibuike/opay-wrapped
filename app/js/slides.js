@@ -33,7 +33,7 @@ const bars = (vals, labels) => { const hot = maxAt(vals); return vals.map((v, i)
 
 export function buildSlides(s, { hide, names }) {
   const m = (n, short) => money(n, hide, short), nm = namer(names);
-  const first = names === 'hide' ? 'Friend' : s.name.split(' ')[0] || 'Friend';
+  const first = names === 'hide' ? 'Friend' : s.first || 'Friend';
   const out = [];
   const add = (cond, slide) => { if (cond) out.push(slide); };
   const list = (a, f) => a.map((g, i) => ({ l: `${i + 1}. ${nm(g)}`, v: f(g) }));
@@ -41,6 +41,8 @@ export function buildSlides(s, { hide, names }) {
   add(true, { id: 'intro', kicker: `For ${first}`, hero: `Your ${s.year} is ready`, body: `${count(s.nOut)} payments. ${count(s.activeDays)} days of spending. Let's see where the money went.` });
   add(true, { id: 'total', kicker: 'You sent out', hero: m(s.totalOut, 1), body: 'Your app worked harder than a Lagos bus conductor. Money moved between your own accounts is not counted here.',
     rows: [{ l: 'Came in', v: m(s.totalIn) }, { l: 'Went out', v: m(s.totalOut) }, { l: 'Payments out', v: count(s.nOut) }, { l: 'Days you spent', v: `${s.activeDays} of ${s.spanDays}` }] });
+  const busy = [...s.accounts].sort((a, b) => b.n - a.n);
+  add(busy.length, { id: 'accounts', kicker: 'Your accounts', hero: busy[0]?.label, body: `This one did the most work, with ${count(busy[0]?.n || 0)} payments. Money moved between your accounts is not counted.`, rows: [{ l: 'Account', a: 'In', v: 'Out' }, ...busy.map((a) => ({ l: a.label, a: m(a.in), v: m(a.out) }))] });
   const mo = s.months.map((x) => x.out), hi = maxAt(mo);
   add(true, { id: 'month', kicker: 'Your biggest month', hero: MF[hi], body: `${MF[hi]} had you moving like a Bureau De Change. ${m(mo[hi])} went out in ${count(s.months[hi].n)} payments.`, chart: bars(mo, MN.map((x) => x[0])) });
   const used = s.months.map((x, k) => ({ ...x, k })).filter((x) => x.in || x.out);
@@ -59,7 +61,7 @@ export function buildSlides(s, { hide, names }) {
   add(s.data.n, { id: 'data', kicker: 'Data you bought', hero: s.data.gb ? `${gb}GB` : times(s.data.n), body: `You bought data ${times(s.data.n)}. Your network owes you a Christmas hamper.${s.data.unknown ? ` ${s.data.unknown} plans did not show a size, so the real total is higher.` : ''}`,
     rows: [{ l: 'Spent on data', v: m(s.data.amt) }, ...(s.data.gb ? [{ l: 'Price per GB', v: m(Math.round(s.data.known / s.data.gb)) }] : []), ...s.data.nets.slice(0, 3).map((g) => ({ l: g.who, v: times(g.n) }))] });
   add(s.air.n, { id: 'airtime', kicker: 'Airtime', hero: times(s.air.n), body: `You loaded ${m(s.air.amt)} of airtime. Somebody likes to talk.`, rows: s.air.nets.slice(0, 5).map((g) => ({ l: g.who, v: times(g.n) })) });
-  add(s.fees.amt || s.interest, { id: 'fees', kicker: 'Fees against interest', hero: m(s.fees.amt), body: s.fees.amt > s.interest ? `You paid this in fees. OWealth gave you ${m(s.interest)} back. Character development.` : `You paid this in fees, but OWealth gave you ${m(s.interest)}. You won.`, rows: [...s.fees.list.slice(0, 4).map((g) => ({ l: g.who, v: m(g.amt) })), { l: 'Interest earned', v: m(s.interest) }] });
+  add(s.fees.amt || s.interest, { id: 'fees', kicker: 'Fees against interest', hero: m(s.fees.amt), body: s.fees.amt > s.interest ? `You paid this in fees. Your savings gave you ${m(s.interest)} back. Character development.` : `You paid this in fees, but your savings gave you ${m(s.interest)}. You won.`, rows: [...s.fees.list.slice(0, 4).map((g) => ({ l: g.who, v: m(g.amt) })), { l: 'Interest earned', v: m(s.interest) }] });
   add(s.self.in || s.self.out, { id: 'self', kicker: 'Me, myself and I', hero: m(s.self.in + s.self.out, 1), body: 'This is money you moved between your own accounts. We left it out of your totals.', rows: [{ l: `Received (${times(s.self.nIn)})`, v: m(s.self.in) }, { l: `Sent (${times(s.self.nOut)})`, v: m(s.self.out) }] });
   add(s.totalOut >= SHAWARMA, { id: 'swap', kicker: 'In shawarma money', hero: hide ? '•••••' : count(Math.floor(s.totalOut / SHAWARMA)), body: `That is how many shawarmas your spending could buy, at ₦${count(SHAWARMA)} each.`, rows: hide ? [] : [{ l: 'From data alone', v: count(Math.floor(s.data.amt / SHAWARMA)) }, { l: 'From fees alone', v: count(Math.floor(s.fees.amt / SHAWARMA)) }] });
   add(s.streak.n >= 2, { id: 'streak', kicker: 'Longest break', hero: `${s.streak.n} days`, body: s.streak.n >= 2 ? `You made no payments for ${s.streak.n} days, ending ${dateLabel(s.streak.end)}. Peace or sapa?` : '' });
@@ -89,4 +91,4 @@ export function cardFacts(s, opts) {
     ['loan', 'Loans paid back', s.loan.out ? m(s.loan.out) : null, false, true],
   ].filter((f) => f[2]).map(([id, l, v, def, priv]) => ({ id, l, v, def, priv }));
 }
-export const buildCard = (s, opts, on) => ({ id: 'card', kicker: opts.names === 'hide' ? 'This year, I was' : `${s.name.split(' ')[0]}, you are`, hero: s.persona[0], body: s.persona[1], rows: cardFacts(s, opts).filter((f) => on.has(f.id)), barcode: true });
+export const buildCard = (s, opts, on) => ({ id: 'card', kicker: opts.names === 'hide' ? 'This year, I was' : `${s.first || 'Friend'}, you are`, hero: s.persona[0], body: s.persona[1], rows: cardFacts(s, opts).filter((f) => on.has(f.id)), barcode: true });

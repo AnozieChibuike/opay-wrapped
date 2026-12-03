@@ -1,5 +1,8 @@
-// Reads an OPay .xlsx statement. Pure functions: no network, no storage.
+// Reads an OPay or Kuda .xlsx statement. Pure functions: no network, no storage.
 import { unzipSync, strFromU8 } from '../vendor/fflate.js';
+import { checkTotals, kudaDate, kudaRow } from './banks.js';
+
+export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF) and PalmPay (PDF).';
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unxml = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) =>
@@ -33,29 +36,55 @@ export function toDate(s) {
 }
 export const num = (s) => { const n = parseFloat(String(s ?? '').replace(/[₦,\s]/g, '')); return Number.isFinite(n) ? Math.abs(n) : 0; };
 
+function parseKuda(rows) {
+  const st = { bank: 'kuda', acct: '', name: '', wallet: [], savings: [], seen: [] };
+  const is = (r, re) => r.findIndex((c) => re.test(c || ''));
+  const top = rows.findIndex((r) => is(r, /^account number$/i) >= 0);
+  if (top >= 0) {
+    st.name = rows[top].find((c) => c && !/account number|^date$/i.test(c)) || '';
+    st.acct = String(rows[top + 1]?.[is(rows[top], /^account number$/i)] || '').replace(/\D/g, '');
+  }
+  const h = rows.findIndex((r) => is(r, /^date\/time$/i) >= 0 && is(r, /^category$/i) >= 0);
+  const at = Object.fromEntries([['t', /^date\/time$/i], ['inn', /^money in$/i], ['out', /^money out$/i], ['cat', /^category$/i], ['who', /^to\/from$/i], ['desc', /^description$/i]].map(([k, re]) => [k, is(rows[h], re)]));
+  if (Object.values(at).some((i) => i < 0)) throw new Error(UNKNOWN);
+  for (const r of rows.slice(h + 1)) {
+    if (is(r, /^date\/time$/i) >= 0) break; // the savings pockets come after this
+    const t = kudaDate(r[at.t]);
+    if (t) kudaRow(st, { t, inn: num(r[at.inn]), out: num(r[at.out]), cat: r[at.cat], who: r[at.who], desc: r[at.desc] });
+  }
+  const s = rows.slice(0, h).findLastIndex?.((r) => is(r, /^money in$/i) >= 0) ?? -1;
+  if (s >= 0) checkTotals(st, num(rows[s + 1]?.[is(rows[s], /^money in$/i)]), num(rows[s + 1]?.[is(rows[s], /^money out$/i)]));
+  if (!st.wallet.length) throw new Error('This Kuda statement has no payments in it.');
+  return st;
+}
+
 export function parseStatement(bytes) {
   let files;
   try { files = unzipSync(bytes, { filter: (f) => /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(f.name) && f.originalSize < 150e6 }); }
-  catch { throw new Error('We could not open this file. Download your statement from OPay as Excel (.xlsx) or PDF and try again.'); }
+  catch { throw new Error('We could not open this file. It may be damaged or have a password. Download the statement again and retry.'); }
   const shared = files['xl/sharedStrings.xml']
     ? [...strFromU8(files['xl/sharedStrings.xml']).matchAll(/<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>/g)].map((m) => texts(m[1])) : [];
-  const out = { name: '', wallet: [], savings: [] };
+  const out = { bank: 'opay', acct: '', name: '', wallet: [], savings: [] };
+  let known = false;
   for (const key of Object.keys(files).filter((k) => k.includes('sheet') && k.includes('worksheets')).sort()) {
     const rows = sheetRows(strFromU8(files[key]), shared);
+    if (rows.some((r) => r.some((c) => /^to\/from$/i.test(c || '')) && r.some((c) => /^category$/i.test(c || '')))) return parseKuda(rows);
     const h = rows.findIndex((r) => r.some((c) => /trans\.?\s*date/i.test(c || '')));
     if (h < 0) continue;
     const head = rows[h].map((c) => String(c || ''));
     const at = (re) => head.findIndex((c) => re.test(c));
     const col = { date: at(/trans\.?\s*date/i), desc: at(/descr/i), debit: at(/debit/i), credit: at(/credit/i) };
     if (Object.values(col).some((i) => i < 0)) continue;
+    known = true;
     const top = rows.slice(0, h).flat().filter(Boolean).join(' ');
-    for (const r of rows.slice(0, h)) { const i = r.findIndex((c) => /account name/i.test(c || '')); if (i >= 0) out.name ||= r[i + 1] || ''; }
+    for (const r of rows.slice(0, h)) { const i = r.findIndex((c) => /account name/i.test(c || '')); if (i >= 0) out.name ||= r[i + 1] || ''; const j = r.findIndex((c) => /account number/i.test(c || '')); if (j >= 0) out.acct ||= String(r[j + 1] || '').replace(/\D/g, ''); }
     const list = /savings account|owealth/i.test(top) ? out.savings : out.wallet;
     for (const r of rows.slice(h + 1)) {
       const t = toDate(r[col.date]);
       if (t && r[col.desc]) list.push({ t, d: r[col.desc].trim(), out: num(r[col.debit]), in: num(r[col.credit]) });
     }
   }
-  if (!out.wallet.length) throw new Error('We found no OPay payments in this file. Check that it is your OPay statement in Excel (.xlsx) format.');
+  if (!known) throw new Error(UNKNOWN);
+  if (!out.wallet.length) throw new Error('This OPay statement has no payments in it.');
   return out;
 }

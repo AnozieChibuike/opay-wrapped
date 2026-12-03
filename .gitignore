@@ -3,6 +3,7 @@
 *.xls
 *.csv
 *.pdf
+statements*/
 dist/
 .vercel/
 node_modules/

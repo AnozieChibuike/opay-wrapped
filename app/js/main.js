@@ -1,5 +1,6 @@
 import { parseStatement } from './parse.js';
 import { parsePdf } from './pdf.js';
+import { BANKS, combine, period } from './banks.js';
 import { analyse, dayKey } from './stats.js';
 import { buildSlides, buildCard, cardFacts, money, namer, dateLabel } from './slides.js';
 import { drawCard, PAL } from './card.js';
@@ -15,7 +16,7 @@ const CATS = { person: 'People', pos: 'POS', shop: 'Shops and businesses', data:
 const THEMES = { receipt: 'Receipt', danfo: 'Danfo', owambe: 'Owambe' };
 
 // The statement lives only in this variable, unless the user turns on saving (store.js).
-const S = { st: null, s: null, self: new Set(), view: 'land', i: 0, hide: false, names: 'first', on: null, err: '', busy: false, ready: false, q: '', cat: '', day: '', limit: 60 };
+const S = { bank: 'opay', files: [], st: null, s: null, self: new Set(), view: 'land', i: 0, hide: false, names: 'first', on: null, err: '', busy: false, ready: false, q: '', cat: '', day: '', limit: 60 };
 let theme = 'receipt';
 try { const t = localStorage.getItem('theme'); if (THEMES[t]) theme = t; } catch {}
 const setTheme = (t) => { theme = t; document.body.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} };
@@ -23,6 +24,8 @@ setTheme(theme);
 
 const flag = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const setFlag = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const TABS = { ...BANKS, joint: 'Joint' };
+{ const b = flag('bank'); if (TABS[b]) S.bank = b; }
 let recents = [], remember = flag('remember') === 'yes';
 async function loadRecents() { try { recents = await store.all(); } catch { recents = []; } if (S.view === 'land' && !S.busy) refresh(); }
 const buzz = (v) => { if (!calm()) try { navigator.vibrate?.(v); } catch {} };
@@ -34,6 +37,21 @@ function toast(t) { document.querySelector('.toast')?.remove(); const d = docume
 const netText = () => !navigator.onLine ? 'You are offline now. Everything still works. Go ahead.' : S.ready ? 'Saved for offline use. Turn off your data now if you like.' : 'Getting ready for offline use…';
 const themeBtns = () => `<div class="themes" role="group" aria-label="Theme">${Object.entries(THEMES).map(([k, v]) => `<button data-a="theme" data-v="${k}" aria-pressed="${k === theme}">${v}</button>`).join('')}</div>`;
 
+const tabs = () => `<div class="themes tabs" role="group" aria-label="Choose your bank">${Object.entries(TABS).map(([k, v]) => `<button data-a="bank" data-v="${k}" aria-pressed="${k === S.bank}" ${S.busy ? 'disabled' : ''}>${v}</button>`).join('')}</div>`;
+const PICK = () => S.bank === 'joint' ? (S.files.length ? 'Add more statements' : 'Choose your statements') : `Choose your ${BANKS[S.bank]} statement`;
+const who = () => S.bank === 'joint' ? '<b>Joint Wrapped.</b> Unofficial and not made by any bank.' : `<b>${BANKS[S.bank]} Wrapped.</b> Unofficial and not made by ${BANKS[S.bank]}.`;
+const good = () => S.files.filter((f) => f.st);
+// The joint list shows which files were read and which were not, with the reason.
+const fileList = () => S.bank !== 'joint' || !S.files.length ? '' : `<ul class="files">${S.files.map((f, i) => `<li class="${f.st ? 'ok' : 'bad'}"><div><b>${f.st ? `${BANKS[f.st.bank]} · ${esc(f.st.name)}` : 'Could not read this file'}</b><span>${f.st ? `${f.st.wallet.length.toLocaleString()} entries, ${period(f.st).map(dateLabel).join(' to ')}` : esc(f.err)}</span><small>${esc(f.name)}</small></div><button data-a="unfile" data-v="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></li>`).join('')}</ul>
+  ${S.files.some((f) => !f.st) ? `<p class="err" role="alert">${S.files.filter((f) => !f.st).length} of ${S.files.length} files could not be read. ${good().length > 1 ? 'If you continue, they will be left out.' : 'Your wrap needs at least two good files.'}</p>` : ''}
+  ${good().length > 1 ? `<button class="btn" data-a="makejoint" ${S.busy ? 'disabled' : ''}>Make my joint wrap (${good().length} files)</button>` : '<p>Add at least two statements.</p>'}`;
+const steps = (a) => `<ol>${a.map((x) => `<li>${x}</li>`).join('')}</ol>`;
+const END = 'Come back here and upload it.';
+const HOW = {
+  opay: ['Open OPay and go to <b>Transactions</b>.', 'Tap <b>Download</b> at the top right.', 'Set the time frame to <b>Custom</b>.', 'Set the start date to <b>01/01/26</b> and the end date to the most recent date.', 'Choose <b>Excel</b> or <b>PDF</b> as the file type.', 'OPay sends the statement to your email. Download it from there.', END],
+  kuda: ['Open Kuda and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b> or <b>PDF</b>.', 'Download the statement to your phone.', END],
+  palmpay: ['Open PalmPay and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>PDF</b>.', 'Download the statement to your phone.', END],
+};
 const OPEN = { receipt: ['Your year in money', 'Where your money go?'], danfo: ['Enter with your change', 'Your money took a trip'], owambe: ['Wrapped for the celebrant', 'Who did you spray this year?'] };
 const LOADING = { receipt: 'Printing your year…', danfo: 'Bus is loading. Hold your change…', owambe: 'The MC is calling your name…' };
 const words = (t) => t.split(' ').map((w, i) => `<span class="w" style="--i:${i}">${esc(w)}</span>`).join(' ');
@@ -51,18 +69,20 @@ const madeBy = () => `<footer class="made"><p>Made by 0xagbero</p><div>${LINKS.m
 
 function land() {
   return `<div class="land ${S.busy ? 'busy' : ''}">${theme === 'owambe' ? notes(14) : ''}
-  ${soundBtn('snd')}<p><b>OPay Wrapped.</b> Unofficial and not made by OPay.</p>
+  ${soundBtn('snd')}<p>${who()}</p>
   <div class="open"><p class="kicker">${OPEN[theme][0]}</p><h1>${words(OPEN[theme][1])}</h1></div>
   <div class="badge"><b>Your statement never leaves your phone. Turn off your data after loading the page to verify.</b><span id="net" role="status">${netText()}</span></div>
+  ${tabs()}
+  ${S.bank === 'joint' ? '<p>Mix statements from OPay, Kuda and PalmPay, or use several from one bank. A payment that shows up in two files of the same account is counted once.</p>' : ''}
+  ${fileList()}
   ${S.err ? `<p class="err" role="alert">${esc(S.err)}</p>` : ''}
-  <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span><span id="prog" role="status">${LOADING[theme]}</span>` : 'Choose your OPay statement'}</button>
+  <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span><span id="prog" role="status">${LOADING[theme]}</span>` : PICK()}</button>
   <label class="keep"><input type="checkbox" data-c="remember" ${remember ? 'checked' : ''}><span><b>Save my wraps on this phone</b><br>Anyone who uses this phone can open them.</span></label>
   <img class="tally" hidden data-src="api/count?c=${{ receipt: 'ffffff', danfo: '111111', owambe: 'ffffff' }[theme]}" alt="How many years have been wrapped so far">
-  ${recents.length ? `<section class="recent"><h2>Recent wraps</h2><div class="mini">${recents.map((w) => `<div class="slip"><button data-a="reopen" data-v="${esc(w.id)}"><span class="k">${w.year}</span><b>${esc(w.first)}</b><span>${w.n.toLocaleString()} payments</span><span>Saved ${dateLabel(w.when)}</span></button><button class="del" data-a="forget" data-v="${esc(w.id)}" aria-label="Delete the ${w.year} wrap for ${esc(w.first)}">Delete</button></div>`).join('')}</div><button class="ghost" data-a="forgetall">Delete all saved wraps</button></section>` : ''}
+  ${recents.length ? `<section class="recent"><h2>Recent wraps</h2><div class="mini">${recents.map((w) => `<div class="slip"><button data-a="reopen" data-v="${esc(w.id)}"><span class="k">${w.year}</span><span>${TABS[w.st.bank] || 'OPay'}</span><b>${esc(w.first)}</b><span>${w.n.toLocaleString()} payments</span><span>Saved ${dateLabel(w.when)}</span></button><button class="del" data-a="forget" data-v="${esc(w.id)}" aria-label="Delete the ${w.year} wrap for ${esc(w.first)}">Delete</button></div>`).join('')}</div><button class="ghost" data-a="forgetall">Delete all saved wraps</button></section>` : ''}
   <p>Pick a look</p>${themeBtns()}
   <h2>How to get your statement</h2>
-  <ol><li>Open OPay and go to <b>Transactions</b>.</li><li>Tap <b>Download</b> at the top right.</li><li>Set the time frame to <b>Custom</b>.</li><li>Set the start date to <b>01/01/26</b> and the end date to the most recent date.</li><li>Choose <b>Excel</b> or <b>PDF</b> as the file type.</li><li>OPay sends the statement to your email. Download it from there.</li><li>Come back here and upload it.</li></ol>
-  
+  ${S.bank === 'joint' ? Object.entries(BANKS).map(([k, v]) => `<details><summary>${v}</summary>${steps(HOW[k])}</details>`).join('') : steps(HOW[S.bank])}
   <p class="small">You need data to get the email. Once the file is on your phone, you can turn your data off.</p>
   <p class="small">No sign-up and no account. Your statement is read on this phone. It is gone when you close the tab, unless you choose to save it on this phone.</p>
   <p class="small">We count visits, wraps, shares and the style used. We never collect names, amounts or account numbers.</p>
@@ -122,7 +142,7 @@ const filtered = () => { const q = S.q.toLowerCase(), nm = namer(S.names); retur
 function txRows() {
   const all = filtered(), nm = namer(S.names);
   return `<p>${all.length.toLocaleString()} found${S.day ? ` on ${esc(S.day)} <button class="ghost" data-a="clearday">Show all days</button>` : ''}</p>
-  ${all.slice(0, S.limit).map((r) => `<button class="tx" data-a="person" data-v="${esc(r.key)}"><span>${esc(nm(r))}</span><b class="${r.in ? 'in' : ''}">${r.in ? '+' : '-'}${money(r.in || r.out, S.hide)}</b><small>${dateLabel(r.t)}, ${r.t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</small><small>${CATS[r.cat]}</small></button>`).join('')}
+  ${all.slice(0, S.limit).map((r) => `<button class="tx" data-a="person" data-v="${esc(r.key)}"><span>${esc(nm(r))}</span><b class="${r.in ? 'in' : ''}">${r.in ? '+' : '-'}${money(r.in || r.out, S.hide)}</b><small>${dateLabel(r.t)}, ${r.t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</small><small>${CATS[r.cat]}${r.acct && S.s.accounts.length ? `, ${esc(S.s.accounts.find((a) => a.id === r.acct)?.label || '')}` : ''}</small></button>`).join('')}
   ${all.length > S.limit ? '<button class="btn" data-a="more">Show more</button>' : ''}`;
 }
 function deep() {
@@ -223,26 +243,62 @@ function begin(st, self) {
   S.i = 0; S.done = false; S.q = S.cat = S.day = ''; leave(app.firstElementChild, 'fwd'); S.view = 'story'; was = 0; P.paused = calm();
   if (flag('sound') !== 'off') music.play();
 }
+const wid = () => `${S.st.name}|${S.s.year}${S.st.bank && S.st.bank !== 'opay' ? `|${S.st.bank}` : ''}`;
 async function keep() {
-  const w = { id: `${S.st.name}|${S.s.year}`, first: S.s.name.split(' ')[0] || 'Friend', year: S.s.year, n: S.s.nOut, when: new Date(), st: S.st, self: [...S.self] };
+  const w = { id: wid(), first: S.s.first || 'Friend', year: S.s.year, n: S.s.nOut, when: new Date(), st: S.st, self: [...S.self] };
   try { await store.save(w); recents = await store.all(); } catch { toast('This phone could not save the wrap.'); }
 }
 
-async function load(f) {
-  if (!f || S.busy) return;
+const say = (t) => { const p = document.getElementById('prog'); if (p) p.textContent = t; };
+async function readFile(f, pre = '') {
+    if (/\.(jpe?g|png|heic|webp)$/i.test(f.name)) throw new Error('This is a picture. Please choose the Excel (.xlsx) or PDF file from your bank.');
+    if (!/\.(xlsx|pdf)$/i.test(f.name)) throw new Error('We cannot read this kind of file. Please choose an Excel (.xlsx) or PDF (.pdf) file.');
+    if (f.size > 30e6) throw new Error('This file is too big to be a bank statement.');
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const pdf = bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70; // starts with %PDF
+    const st = pdf ? await parsePdf(bytes, (n, all) => { if (n % 5 === 0) say(`${pre}Reading page ${n} of ${all}`); }) : parseStatement(bytes);
+    delete st.seen;
+    return st;
+}
+const pause = () => new Promise((r) => setTimeout(r, 1200)); // let the loading animation play
+async function load(list) {
+  const fs = [...(list || [])];
+  if (!fs.length || S.busy) return;
   S.err = ''; S.busy = true; render(true);
   try {
-    if (!/\.(xlsx|pdf)$/i.test(f.name)) throw new Error('Please choose an Excel (.xlsx) or PDF (.pdf) file.');
-    if (f.size > 30e6) throw new Error('This file is too big to be an OPay statement.');
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    await new Promise((r) => setTimeout(r, 1200)); // let the loading animation play
-    const pdf = bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70; // starts with %PDF
-    const st = pdf ? await parsePdf(bytes, (n, all) => { const p = document.getElementById('prog'); if (p && n % 5 === 0) p.textContent = `Reading page ${n} of ${all}`; }) : parseStatement(bytes);
+    if (S.bank === 'joint') { await addFiles(fs); S.busy = false; file.value = ''; render(true); return; }
+    if (fs.length > 1) throw new Error('Choose one file here. To use more than one, tap Joint.');
+    const [st] = await Promise.all([readFile(fs[0]), pause()]);
+    if (st.bank !== S.bank) throw new Error(`This is ${BANKS[st.bank] === 'OPay' ? 'an' : 'a'} ${BANKS[st.bank]} statement, but you chose ${BANKS[S.bank]}. Tap ${BANKS[st.bank]} above and choose the file again.`);
     begin(st, new Set());
     if (remember) await keep();
     count('wrap'); countOnce('firstwrap'); count(theme);
   } catch (e) { S.err = e.message || 'Something went wrong while reading this file.'; }
   S.busy = false; file.value = ''; S.view === 'story' ? enter() : render(); if (S.view === 'story') scrollTo(0, 0);
+}
+async function addFiles(fs) {
+  for (const [i, f] of fs.entries()) {
+    if (S.files.length >= 20) { S.err = 'You can add up to 20 files.'; break; }
+    if (S.files.some((x) => x.name === f.name && x.size === f.size)) { toast(`${f.name} is already added`); continue; }
+    const pre = fs.length > 1 ? `File ${i + 1} of ${fs.length}. ` : ''; say(`${pre}Reading…`);
+    await new Promise((r) => setTimeout(r, 60)); // let the screen update first
+    try { S.files.push({ name: f.name, size: f.size, st: await readFile(f, pre) }); }
+    catch (e) { S.files.push({ name: f.name, size: f.size, err: e.message || 'Something went wrong while reading this file.' }); }
+  }
+}
+async function makeJoint() {
+  if (S.busy || good().length < 2) return;
+  if (flag('sound') !== 'off') music.unlock();
+  S.err = ''; S.busy = true; render(true);
+  try {
+    await pause();
+    const st = combine(good().map((f) => f.st));
+    begin(st, new Set()); S.files = [];
+    if (st.dropped) toast(`${st.dropped.toLocaleString()} repeated entries counted once`);
+    if (remember) await keep();
+    count('wrap'); countOnce('firstwrap'); count(theme);
+  } catch (e) { S.err = e.message || 'Something went wrong while joining these files.'; }
+  S.busy = false; S.view === 'story' ? enter() : render(); if (S.view === 'story') scrollTo(0, 0);
 }
 async function share() {
   const all = slides(), sl = all[S.i]; if (sl.private) return;
@@ -257,10 +313,12 @@ async function share() {
     toast('Image saved');
   } catch { toast('We could not make the image. Please try again.'); }
 }
-function erase() { clearFx(); music.stop(); Object.assign(S, { st: null, s: null, self: new Set(), on: null, view: 'land', err: '' }); dlg.innerHTML = ''; render(); }
+function erase() { clearFx(); music.stop(); Object.assign(S, { files: [], st: null, s: null, self: new Set(), on: null, view: 'land', err: '' }); dlg.innerHTML = ''; render(); }
 
 const A = {
-  pick: () => { if (flag('sound') !== 'off') music.unlock(); file.click(); },
+  bank: (v) => { if (S.busy || v === S.bank) return; S.bank = v; S.err = ''; setFlag('bank', v); refresh(); },
+  unfile: (i) => { S.files.splice(+i, 1); refresh(); }, makejoint: makeJoint,
+  pick: () => { file.multiple = S.bank === 'joint'; if (flag('sound') !== 'off') music.unlock(); file.click(); },
   sound: () => { if (music.playing()) { music.stop(); setFlag('sound', 'off'); } else { music.play(); setFlag('sound', 'on'); } refresh(); },
   reopen: (id) => { const w = recents.find((x) => x.id === id); if (!w || S.busy) return; music.unlock(); try { begin(w.st, new Set(w.self)); enter(); scrollTo(0, 0); } catch { toast('This saved wrap could not open.'); } },
   forget: async (id) => { try { await store.remove(id); toast('Deleted'); } catch { toast('Could not delete it. Please try again.'); } loadRecents(); },
@@ -275,7 +333,7 @@ const A = {
   day: (v) => { S.day = v; S.limit = 60; document.getElementById('tx').innerHTML = txRows(); document.getElementById('search').scrollIntoView(); },
   clearday: () => { S.day = ''; document.getElementById('tx').innerHTML = txRows(); },
   person, closed: () => dlg.close(),
-  me: (v) => { S.self.has(v) ? S.self.delete(v) : S.self.add(v); S.s = analyse(S.st, S.self); dlg.close(); refresh(); toast('Totals updated'); if (recents.some((w) => w.id === `${S.st.name}|${S.s.year}`)) keep(); },
+  me: (v) => { S.self.has(v) ? S.self.delete(v) : S.self.add(v); S.s = analyse(S.st, S.self); dlg.close(); refresh(); toast('Totals updated'); if (recents.some((w) => w.id === wid())) keep(); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a]?.(b.dataset.v); });
 document.addEventListener('change', (e) => {
@@ -291,10 +349,10 @@ document.addEventListener('keydown', (e) => { if (S.view !== 'story' || /INPUT|S
 let tx = 0, ty = 0;
 document.addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
 document.addEventListener('touchend', (e) => { if (S.view !== 'story') return; const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) go(S.i + (dx < 0 ? 1 : -1)); }, { passive: true });
-file.addEventListener('change', () => load(file.files[0]));
+file.addEventListener('change', () => load(file.files));
 document.addEventListener('dragover', (e) => { e.preventDefault(); document.querySelector('.drop')?.classList.add('over'); });
 document.addEventListener('dragleave', () => document.querySelector('.drop')?.classList.remove('over'));
-document.addEventListener('drop', (e) => { e.preventDefault(); if (S.view === 'land') load(e.dataTransfer.files[0]); });
+document.addEventListener('drop', (e) => { e.preventDefault(); if (S.view === 'land') load(e.dataTransfer.files); });
 const net = () => { const n = document.getElementById('net'); if (n) n.textContent = netText(); };
 addEventListener('online', net); addEventListener('offline', net);
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.serviceWorker.ready.then(() => { S.ready = true; net(); }); }

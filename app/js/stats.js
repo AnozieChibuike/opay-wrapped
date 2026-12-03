@@ -1,5 +1,5 @@
 // Turns statement rows into totals. Pure functions.
-const INTERNAL = /owealth|spend\s*&\s*save|^withdrawal and payment|safe\s*box|auto-?save|^(fixed|target)s?\b/i;
+const INTERNAL = /owealth|cashbox|spend\s*&\s*save|^withdrawal and payment|safe\s*box|auto-?save|^(fixed|target)s?\b/i;
 const FEE = /^(vat\b|stamp duty|.*ussd charge|.*transfer fee|electronic money transfer levy|sms )/i;
 const SHOP = /\b(ltd|limited|ventures?|stores?|enterprises?|checkout|supermarket|shop|paystack|flutterwave|flw|remita|technolog\w*|services?|global|company|nig|plc|payments?|foods?|pharmacy|restaurant|university|school)\b/i;
 const BETCO = /sporty|msport|betano|nairabet|bet9ja|1xbet|one_xbet|betking|betlion|paripesa|22bet|melbet/i;
@@ -9,8 +9,8 @@ const tokens = (s) => s.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
 export const dayKey = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 
 export function isSelf(name, owner) {
-  const a = tokens(owner), b = tokens(name);
-  return b.length >= 2 && b.every((x) => a.includes(x));
+  const b = tokens(name);
+  return [].concat(owner).some((o) => { const a = tokens(o); return b.length >= 2 && b.every((x) => a.includes(x)); });
 }
 
 export function classify(row, owner, extraSelf) {
@@ -59,7 +59,7 @@ export function analyse(st, extraSelf = new Set()) {
   for (const r of st.wallet) years[r.t.getFullYear()] = (years[r.t.getFullYear()] || 0) + 1;
   const year = +Object.entries(years).sort((a, b) => b[1] - a[1])[0][0];
   const inYear = (r) => r.t.getFullYear() === year;
-  const rows = st.wallet.filter(inYear).map((r) => classify(r, st.name, extraSelf))
+  const rows = st.wallet.filter(inYear).map((r) => classify(r, st.names || st.name, extraSelf))
     .filter((r) => r.cat !== 'internal' && r.cat !== 'returned').sort((a, b) => a.t - b.t);
   if (!rows.length) throw new Error('This statement has no payments we can use.');
   const real = rows.filter((r) => r.cat !== 'self');
@@ -67,8 +67,10 @@ export function analyse(st, extraSelf = new Set()) {
   const pays = outs.filter((r) => r.cat !== 'fee');
   const open = pays.filter((r) => r.cat !== 'bet' && r.cat !== 'loan'); // safe to show friends
   const pick = (...c) => pays.filter((r) => c.includes(r.cat));
-  const s = { year, name: title(st.name), rows, totalOut: sum(outs, (r) => r.out), totalIn: sum(ins, (r) => r.in), nOut: pays.length, nIn: ins.length };
+  const s = { year, bank: st.bank || 'opay', name: title(st.name), rows, totalOut: sum(outs, (r) => r.out), totalIn: sum(ins, (r) => r.in), nOut: pays.length, nIn: ins.length };
 
+  s.first = st.names?.length > 1 ? s.name : s.name.split(' ')[0];
+  s.accounts = st.accounts?.length > 1 ? st.accounts.map((a) => ({ ...a, in: sum(ins.filter((r) => r.acct === a.id), (r) => r.in), out: sum(outs.filter((r) => r.acct === a.id), (r) => r.out), n: pays.filter((r) => r.acct === a.id).length })) : [];
   s.months = Array.from({ length: 12 }, (_, m) => ({ out: sum(outs.filter((r) => r.t.getMonth() === m), (r) => r.out), in: sum(ins.filter((r) => r.t.getMonth() === m), (r) => r.in), n: pays.filter((r) => r.t.getMonth() === m).length }));
   s.hours = Array(24).fill(0); s.days = Array(7).fill(0);
   for (const r of open) { s.hours[r.t.getHours()]++; s.days[r.t.getDay()]++; }
