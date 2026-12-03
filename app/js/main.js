@@ -52,6 +52,7 @@ const HOW = {
   kuda: ['Open Kuda and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b> or <b>PDF</b>.', 'Download the statement to your phone.', END],
   palmpay: ['Open PalmPay and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>PDF</b>.', 'Download the statement to your phone.', END],
   moniepoint: ['Open Moniepoint and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b>. We cannot read Moniepoint PDFs yet.', 'Download the statement to your phone.', END],
+  gtbank: ['Request your <b>account statement</b> from GTBank, in the app or online.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>PDF</b>.', 'Download the statement to your phone.', END],
 };
 const OPEN = { receipt: ['Your year in money', 'Where your money go?'], danfo: ['Enter with your change', 'Your money took a trip'], owambe: ['Wrapped for the celebrant', 'Who did you spray this year?'] };
 const LOADING = { receipt: 'Printing your year…', danfo: 'Bus is loading. Hold your change…', owambe: 'The MC is calling your name…' };
@@ -74,7 +75,7 @@ function land() {
   <div class="open"><p class="kicker">${OPEN[theme][0]}</p><h1>${words(OPEN[theme][1])}</h1></div>
   <div class="badge"><b>Your statement never leaves your phone. Turn off your data after loading the page to verify.</b><span id="net" role="status">${netText()}</span></div>
   ${tabs()}
-  ${S.bank === 'joint' ? '<p>Mix statements from OPay, Kuda, PalmPay and Moniepoint, or use several from one bank. A payment that shows up in two files of the same account is counted once.</p>' : ''}
+  ${S.bank === 'joint' ? '<p>Mix statements from OPay, Kuda, PalmPay, Moniepoint and GTBank, or use several from one bank. A payment that shows up in two files of the same account is counted once.</p>' : ''}
   ${fileList()}
   ${S.err ? `<p class="err" role="alert">${esc(S.err)}</p>` : ''}
   <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span><span id="prog" role="status">${LOADING[theme]}</span>` : PICK()}</button>
@@ -143,7 +144,7 @@ const filtered = () => { const q = S.q.toLowerCase(), nm = namer(S.names); retur
 function txRows() {
   const all = filtered(), nm = namer(S.names);
   return `<p>${all.length.toLocaleString()} found${S.day ? ` on ${esc(S.day)} <button class="ghost" data-a="clearday">Show all days</button>` : ''}</p>
-  ${all.slice(0, S.limit).map((r) => `<button class="tx" data-a="person" data-v="${esc(r.key)}"><span>${esc(nm(r))}</span><b class="${r.in ? 'in' : ''}">${r.in ? '+' : '-'}${money(r.in || r.out, S.hide)}</b><small>${dateLabel(r.t)}, ${r.t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</small><small>${CATS[r.cat]}${r.acct && S.s.accounts.length ? `, ${esc(S.s.accounts.find((a) => a.id === r.acct)?.label || '')}` : ''}</small></button>`).join('')}
+  ${all.slice(0, S.limit).map((r) => `<button class="tx" data-a="person" data-v="${esc(r.key)}"><span>${esc(nm(r))}</span><b class="${r.in ? 'in' : ''}">${r.in ? '+' : '-'}${money(r.in || r.out, S.hide)}</b><small>${dateLabel(r.t)}${r.noTime ? '' : `, ${r.t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`}</small><small>${CATS[r.cat]}${r.acct && S.s.accounts.length ? `, ${esc(S.s.accounts.find((a) => a.id === r.acct)?.label || '')}` : ''}</small></button>`).join('')}
   ${all.length > S.limit ? '<button class="btn" data-a="more">Show more</button>' : ''}`;
 }
 function deep() {

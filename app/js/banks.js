@@ -1,5 +1,5 @@
-// Kuda, PalmPay and Moniepoint wording, turned into the same wording OPay uses, so stats.js reads all banks the same way.
-export const BANKS = { opay: 'OPay', kuda: 'Kuda', palmpay: 'PalmPay', moniepoint: 'Moniepoint' };
+// Kuda, PalmPay, Moniepoint and GTBank wording, turned into the same wording OPay uses, so stats.js reads all banks the same way.
+export const BANKS = { opay: 'OPay', kuda: 'Kuda', palmpay: 'PalmPay', moniepoint: 'Moniepoint', gtbank: 'GTBank' };
 const BET = /sporty ?bet|msport|betano|nairabet|bet9ja|1xbet|betking|betlion|paripesa|22bet|melbet|accessbet|livescore ?bet/i;
 const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
@@ -104,6 +104,68 @@ export function moniRow(st, { t, type, amt, dr, cr, before, after, fee, to, toBa
   return true;
 }
 
+// GTBank prints a date with no time, but the 30 digit bank transfer number holds one: bank code, then YYMMDDHHMMSS.
+export function gtTime(t, desc) {
+  for (const m of desc.matchAll(/\d{6}(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(?=\d{6})/g)) {
+    const [y, mo, d, h, mi, s] = m.slice(1).map(Number), x = new Date(2000 + y, mo - 1, d, h, mi, s);
+    if (mo >= 1 && mo <= 12 && h < 24 && mi < 60 && s < 60 && Math.abs(x - t) < 5 * 864e5) return { t: x };
+  }
+  return { t: new Date(t.getFullYear(), t.getMonth(), t.getDate(), 12), noTime: true };
+}
+const GTBANKS = /[-\s](OPAY|PALMPAY|PCKAPP|KUDA\w*|ACCESS|UBA|ZBN|ZENITH|FBN|FIRST ?BANK|WEMA|ALAT|FCMB|FAIRMONEY|FIDELITY|STERLING|POLARIS|UNION|ECOBANK|STANBIC|KEYSTONE|UNITY|PROVIDUS|JAIZ|SMARTCASH|MOMO|VFD|CARBON|PAYSTACK|FLUTTERWAVE)\s*-\s*|M?ONIEMFB\s*-\s*/;
+
+// The sender's name. GTBank cuts long names into pieces ("CHIN EDU"), so use the whole spelling when it is printed elsewhere.
+function gtSender(desc, owner) {
+  const body = desc.replace(/^transfer between customers\s*/i, '').replace(/^(\d{12,}|via (gtworld|gtw|ussd)\b)\s*(mobile\b)?\s*-?\s*/i, '');
+  const b = GTBANKS.exec(body), head = b ? body.slice(0, b.index) : body;
+  const trim = (s) => tidy(s.replace(/\/.*$|AT\d{2,}_?TRF.*$|:?\s*\d{4,}.*$|\s-\s.*$/i, '')).replace(/[\s.:,-]+$/, '');
+  const first = owner.toUpperCase().split(/[^A-Z]+/)[0] || 'NO OWNER';
+  let name = /\bFROM:?\s+(.+)$/i.exec(head)?.[1] || '';
+  if (name) name = trim(name.split(/\s+TO\s+/i)[0].split(new RegExp(`\\s+TO${first}`, 'i'))[0]);
+  const from = /^transfer from|^via /i.test(body) || /^transfer between customers via/i.test(desc); // otherwise FROM is just part of a note
+  if (!from || !/[a-z]{2}/i.test(name)) {
+    name = b ? trim(body.slice(b.index + b[0].length)) : '';
+    if (b?.[1] && name.toUpperCase().startsWith(`${b[1]}-`)) name = name.slice(b[1].length + 1); // bank printed twice
+    const letters = [...name.replace(/\s/g, '')].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const whole = letters.length > 5 && new RegExp(`(^|[^A-Z])(${letters.join('\\s*')})(?![A-Z])`, 'i').exec(head)?.[2];
+    if (whole) name = tidy(whole);
+  }
+  // The same letters as the owner's name, however they are split, are the owner.
+  let left = name.toUpperCase().replace(/[^A-Z]/g, '');
+  const own = owner.toUpperCase().split(/[^A-Z]+/).filter(Boolean).sort((x, y) => y.length - x.length);
+  for (const w of own) left = left.replace(w, '');
+  return { name: name && own.length > 1 && !left && name.replace(/[^A-Z]/gi, '').length === own.join('').length ? owner : name, bank: b?.[1] || (b ? 'MONIEMFB' : 'GTBank') };
+}
+
+export function gtRow(st, { t, inn, out, desc }) {
+  desc = tidy(desc);
+  const row = { ...gtTime(t, desc), d: '', out, in: inn }, b = BET.exec(desc);
+  st.seen.push(row);
+  let m;
+  if (/^(stamp dut|electronic money transfer levy|emtl)/i.test(desc)) row.d = 'Stamp Duty';
+  else if (/interest/i.test(desc.slice(0, 40)) && inn && !/transfer between|\d{20}/i.test(desc)) { st.savings.push({ ...row, d: 'GTBank interest earned' }); return; }
+  else if (/^(reversal|rvsl|rev\b)/i.test(desc) && inn) row.d = 'Payment returned';
+  else if (/^(sms|vat\b|commission|.{0,30}\b(charge|fee|maintenance)s?\b)/i.test(desc) && out && !/^(instant payment|transfer)/i.test(desc)) row.d = 'Transfer fee | GTBank';
+  else if (/piggy\s?(vest|bank|tech)/i.test(desc)) row.d = 'Fixed save | PiggyVest'; // savings in or out
+  else if (/^airtime/i.test(desc) && out) row.d = `Airtime | - | ${/\b(MTN|AIRTEL|GLO|9MOBILE|ETISALAT|T2)\b/i.exec(desc)?.[0].toUpperCase() || 'GTBank'}`;
+  else if (/^(mobile )?data\b/i.test(desc) && out) row.d = `Mobile Data | - | ${/\b(MTN|AIRTEL|GLO|9MOBILE|ETISALAT|T2)\b/i.exec(desc)?.[0].toUpperCase() || 'GTBank'} | ${desc}`;
+  else if (/^(pos|web|atm|card|cash withdrawal)\b/i.test(desc) && out) row.d = 'Card Payment | GTBank';
+  else if (inn) { const s = gtSender(desc, st.name); row.d = s.name ? `Transfer from ${s.name} | ${s.bank}` : 'Bank transfer (name not shown)'; }
+  // The note before "TO" is typed by the sender, so only the name after the bank is used.
+  else if ((m = /\sTO\s+([^-]{2,40}?)\s+-\s+(.+)$/i.exec(desc))) row.d = `Transfer to ${m[2].replace(/[\s-]+$/, '')} | ${m[1].replace(/^.*\bTO\s+/i, '')}`;
+  else if (b) row.d = `Betting | - | ${b[0].replace(/\s/g, '').toUpperCase()}`;
+  else if ((m = /\bTO\s+(.+?)(?:\s+FROM\b.*)?$/i.exec(desc)) && /^transfer/i.test(desc)) row.d = `Transfer to ${m[1]} | GTBank`;
+  else row.d = 'Payment (name not shown)';
+  st.wallet.push(row);
+}
+
+// One person spelled with different gaps ("GRAC E OPRIKABO") becomes one name: the spelling used most.
+export function gtNames(st) {
+  const all = new Map(), part = (d) => /^(Transfer (?:to|from) )([^|]+?)( \|.*)$/.exec(d), key = (n) => n.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  for (const r of st.wallet) { const m = part(r.d); if (!m) continue; const c = all.get(key(m[2])) || all.set(key(m[2]), new Map()).get(key(m[2])); c.set(m[2], (c.get(m[2]) || 0) + 1); }
+  for (const r of st.wallet) { const m = part(r.d); if (m) r.d = m[1] + [...all.get(key(m[2]))].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0] + m[3]; }
+}
+
 // Stops a wrap when the payments do not add up to the totals the bank printed.
 export function checkTotals(st, wantIn, wantOut) {
   const sum = (k) => st.seen.reduce((n, r) => n + r[k], 0), off = (a, b) => b > 0 && Math.abs(a - b) > Math.max(1, b * 0.01);
@@ -143,7 +205,7 @@ export function combine(list) {
   const mine = (d) => { const m = /^transfer to ([^|]+)/i.exec(d); return m && out.names.some((o) => { const a = words(o), b = words(m[1]); return b.length > 1 && b.every((x) => a.includes(x)); }); };
   const sent = out.wallet.filter((r) => r.out && mine(r.d)), used = new Set();
   for (const r of out.wallet) {
-    if (!r.in || !/name not shown/.test(r.d)) continue;
+    if (!r.in || r.noTime || !/name not shown/.test(r.d)) continue;
     const s = sent.find((x) => !used.has(x) && x.acct !== r.acct && Math.abs(x.t - r.t) < 6e5 && x.out - r.in >= 0 && x.out - r.in <= 60);
     if (s) { used.add(s); r.d = `Transfer from ${out.names[0]}`; }
   }

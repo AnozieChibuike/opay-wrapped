@@ -1,6 +1,7 @@
-// Reads OPay, Kuda and PalmPay PDF statements on the phone. Gives the same result as parse.js does for Excel.
+// Reads OPay, Kuda, PalmPay and GTBank PDF statements on the phone. Gives the same result as parse.js does for Excel.
 import { UNKNOWN, num, toDate } from './parse.js';
-import { checkTotals, kudaDate, kudaRow, palmDate, palmRow } from './banks.js';
+import { checkTotals, gtNames, gtRow, kudaDate, kudaRow, palmDate, palmRow } from './banks.js';
+import { findHead, readTable } from './table.js';
 
 const DATE = /^\d{1,2} [A-Za-z]{3} \d{4} \d{1,2}:\d{2}/;
 const COLS = [['date', /^trans\.?\s*(time|date)/i], ['value', /^value date/i], ['desc', /^description/i], ['debit', /^debit\s*(\(|$)/i], ['credit', /^credit\s*(\(|$)/i], ['bal', /^balance after/i], ['chan', /^channel/i], ['ref', /^transaction ref/i]];
@@ -13,8 +14,13 @@ export async function readPages(doc, onPage = () => {}) {
   const pages = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n), { items } = await page.getTextContent();
-    const k = 612 / (page.view[2] - page.view[0]); // measure everything on the same page width
-    pages.push(items.filter((i) => i.str && i.str.trim()).map((i) => ({ s: i.str.trim(), x: i.transform[4] * k, y: i.transform[5] * k })));
+    const [x0, y0, x1, y1] = page.view, w = x1 - x0, h = y1 - y0, side = page.rotate % 180 !== 0;
+    const k = 612 / (side ? h : w); // measure everything on the same page width
+    // Some banks print the page sideways, so turn each position the way a reader sees it.
+    const at = { 0: (x, y) => [x, y], 90: (x, y) => [y - y0, x1 - x], 180: (x, y) => [x1 - x, y1 - y], 270: (x, y) => [y1 - y, x - x0] }[page.rotate] || ((x, y) => [x, y]);
+    const list = items.filter((i) => i.str && i.str.trim()).map((i) => { const [x, y] = at(i.transform[4], i.transform[5]); return { s: i.str.trim(), x: x * k, y: y * k, w: i.width * k }; });
+    list.h = (side ? w : h) * k;
+    pages.push(list);
     page.cleanup(); onPage(n, doc.numPages);
   }
   return pages;
@@ -28,6 +34,7 @@ export function parsePages(pages) {
   if (has(/^transaction detail$/i) && has(/^money in \(ngn\)$/i)) return parsePalmPages(pages);
   if (has(COLS[0][1]) && has(/^balance after/i)) return parseOpayPages(pages);
   if (has(/terminal id/i) && has(/^settlement/i)) throw new Error('We cannot read Moniepoint PDFs yet. Please choose Excel when you download your Moniepoint statement.');
+  if (pages[0].some((i) => /^customer statement$/i.test(i.s)) && pages[0].some((i) => /guaranty trust bank/i.test(i.s))) return parseGtPages(pages);
   throw new Error(UNKNOWN);
 }
 
@@ -96,6 +103,28 @@ function parsePalmPages(pages) {
   if (dates !== st.seen.length) throw new Error('We could not read every payment in this PalmPay statement, so the totals would be wrong. Please download it again and retry.');
   checkTotals(st, total(/^total money in$/i), total(/^total money out$/i));
   if (!st.wallet.length) throw new Error('This PalmPay statement has no payments in it.');
+  return st;
+}
+
+function parseGtPages(pages) {
+  const st = { bank: 'gtbank', acct: '', name: '', wallet: [], savings: [], seen: [] }, first = pages[0], head = findHead(pages);
+  const beside = (re) => { const l = first.find((i) => re.test(i.s)); return (l && first.filter((i) => i.x > l.x + l.w && Math.abs(i.y - l.y) < 4).sort((a, b) => a.x - b.x)[0]?.s) || ''; };
+  const title = first.find((i) => /^customer statement$/i.test(i.s));
+  st.acct = beside(/^account no\.?$/i).replace(/\D/g, '');
+  st.name = first.filter((i) => head && i.y > head.y + 4 && i.y < title.y - 4 && i.x > 300 && /[a-z]/i.test(i.s)).sort((a, b) => b.y - a.y).map((i) => i.s).join(' ');
+  const bad = () => new Error('We could not read every payment in this GTBank statement, so the totals would be wrong. Please download it again and retry.');
+  if (!head) throw bad();
+  const empty = !num(beside(/^total debit$/i)) && !num(beside(/^total credit$/i));
+  const table = readTable(pages, head);
+  if (!table) throw empty ? new Error('This GTBank statement has no payments in it.') : bad();
+  // The balance proves the rows in between. The printed figures prove none are missing at either end.
+  const sum = (k) => table.rows.reduce((n, r) => n + r[k], 0), same = (re, v) => { const s = beside(re); return /\d/.test(s) && Math.abs(num(s) - Math.abs(v)) < 0.011; };
+  if (!same(/^total debit$/i, sum('out')) || !same(/^total credit$/i, sum('inn')) || !same(/^opening balance$/i, table.open) || !same(/^closing balance$/i, table.close)) throw bad();
+  for (const r of table.rows) gtRow(st, { t: r.t, inn: r.inn, out: r.out, desc: join(r.lines) });
+  gtNames(st);
+  // GTBank prints a person's surname first. The story greets people by the first word, so move the surname to the end.
+  const w = st.name.replace(/,/g, '').split(/\s+/);
+  if (w.length > 1 && !/\b(ltd|limited|ventures?|enterprises?|stores?|global|services?|company|nig|plc)\b/i.test(st.name)) st.name = [...w.slice(1), w[0]].join(' ');
   return st;
 }
 

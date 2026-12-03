@@ -82,7 +82,7 @@ export function cardFacts(s, opts) {
     ['one', 'Ride or die', s.topTimes[0] && (s.topTimes[0].cat === 'self' ? 'Myself' : nm(s.topTimes[0])), true],
     ['giver', 'Top benefactor', s.givers[0] && (s.givers[0].cat === 'self' ? 'My own sponsor' : nm(s.givers[0])), false],
     ['posv', 'Top POS or shop', s.pos[0] && nm(s.pos[0]), false],
-    ['hour', 'Peak hour', hourLabel(maxAt(s.hours)), true],
+    ['hour', 'Peak hour', Math.max(...s.hours) > 0 ? hourLabel(maxAt(s.hours)) : null, true],
     ['gb', 'Data bought', s.data.gb ? `${Math.round(s.data.gb)}GB` : null, true],
     ['buys', 'Data purchases', s.data.n ? count(s.data.n) : null, false],
     ['peak', 'Wildest day', s.peak && `${s.peak.n} payments`, true],

@@ -2,7 +2,7 @@
 import { unzipSync, strFromU8 } from '../vendor/fflate.js';
 import { checkTotals, kudaDate, kudaRow, moniDate, moniRow } from './banks.js';
 
-export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF), PalmPay (PDF) and Moniepoint (Excel).';
+export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF), PalmPay (PDF), Moniepoint (Excel) and GTBank (PDF).';
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unxml = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) =>

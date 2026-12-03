@@ -74,8 +74,10 @@ export function analyse(st, extraSelf = new Set()) {
   s.accounts = st.accounts?.length > 1 ? st.accounts.map((a) => ({ ...a, in: sum(ins.filter((r) => r.acct === a.id), (r) => r.in), out: sum(outs.filter((r) => r.acct === a.id), (r) => r.out), n: pays.filter((r) => r.acct === a.id).length })) : [];
   s.months = Array.from({ length: 12 }, (_, m) => ({ out: sum(outs.filter((r) => r.t.getMonth() === m), (r) => r.out), in: sum(ins.filter((r) => r.t.getMonth() === m), (r) => r.in), n: pays.filter((r) => r.t.getMonth() === m).length }));
   s.hours = Array(24).fill(0); s.days = Array(7).fill(0);
-  for (const r of open) { s.hours[r.t.getHours()]++; s.days[r.t.getDay()]++; }
-  s.late = open.filter((r) => r.t.getHours() < 5);
+  const timed = open.filter((r) => !r.noTime); // some banks print only a date for some payments
+  for (const r of timed) s.hours[r.t.getHours()]++;
+  for (const r of open) s.days[r.t.getDay()]++;
+  s.late = timed.filter((r) => r.t.getHours() < 5);
   const cal = new Map();
   for (const r of pays) { const k = dayKey(r.t), c = cal.get(k) || { n: 0, amt: 0 }; c.n++; c.amt += r.out; cal.set(k, c); }
   s.cal = cal;
@@ -116,8 +118,8 @@ export function analyse(st, extraSelf = new Set()) {
   const loan = rows.filter((r) => r.cat === 'loan');
   s.loan = { in: sum(loan, (r) => r.in), out: sum(loan, (r) => r.out), n: loan.filter((r) => r.in).length };
 
-  const evening = sum(open.filter((r) => r.t.getHours() >= 18 && r.t.getHours() < 22), () => 1);
-  const n = Math.max(open.length, 1);
+  const evening = sum(timed.filter((r) => r.t.getHours() >= 18 && r.t.getHours() < 22), () => 1);
+  const n = Math.max(timed.length, 1);
   s.persona = [
     ['The Evening Baller', 'Most of your action happens when the sun goes down.', evening / n / 0.45],
     ['The Midnight Mover', 'Other people sleep. You send.', s.late.length / n / 0.10],

@@ -2,7 +2,7 @@
 
 See your year in money. Upload a bank statement and get a Spotify Wrapped-style story about where your money went.
 
-Works with **OPay**, **Kuda**, **PalmPay** and **Moniepoint**. This is an unofficial project and is not made by any bank.
+Works with **OPay**, **Kuda**, **PalmPay**, **Moniepoint** and **GTBank**. This is an unofficial project and is not made by any bank.
 
 ## What you get
 
@@ -27,6 +27,7 @@ You can hide amounts or names. Betting and loan slides are marked private and ha
 | Kuda | Yes | Yes |
 | PalmPay | No | Yes |
 | Moniepoint | Yes (new, not yet tested on a real statement with transactions) | No |
+| GTBank | No | Yes |
 
 PDFs with a password cannot be read. Remove the password first.
 
@@ -45,7 +46,7 @@ Choose **Joint** to combine 2 to 20 statements, from one bank or several. If a p
 
 - **One year per wrap.** If your files cover more than one year, the app uses the year with the most transactions.
 - **Transfers to yourself count**, both in and out. A transfer between two accounts in a joint wrap adds to both totals.
-- **Savings moves do not count**, such as OWealth, CashBox and fixed savings.
+- **Savings moves do not count**, such as OWealth, CashBox and fixed savings. In GTBank statements, PiggyVest counts as savings.
 - **Returned payments do not count.**
 - **You are recognized by name.** If the app misses one of your accounts, tap it in the deep look and choose **This is my own account**.
 
@@ -84,7 +85,8 @@ Redeploy, then open `/api/stats`. Use any username and your password.
 |---|---|
 | `app/js/parse.js` | Reads Excel statements |
 | `app/js/pdf.js` | Reads PDF statements |
-| `app/js/banks.js` | Handles Kuda, PalmPay and Moniepoint wording, and joins statements |
+| `app/js/table.js` | Finds and checks a PDF table using its running balance |
+| `app/js/banks.js` | Handles Kuda, PalmPay, Moniepoint and GTBank wording, and joins statements |
 | `app/js/stats.js` | Works out the numbers |
 | `app/js/slides.js` | Writes the story slides |
 | `app/js/card.js` | Draws the share images |
