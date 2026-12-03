@@ -16,7 +16,7 @@ const CATS = { person: 'People', pos: 'POS', shop: 'Shops and businesses', data:
 const THEMES = { receipt: 'Receipt', danfo: 'Danfo', owambe: 'Owambe' };
 
 // The statement lives only in this variable, unless the user turns on saving (store.js).
-const S = { bank: 'opay', files: [], st: null, s: null, self: new Set(), view: 'land', i: 0, hide: false, names: 'first', on: null, err: '', busy: false, ready: false, q: '', cat: '', day: '', limit: 60 };
+const S = { bank: 'opay', files: [], st: null, s: null, self: new Set(), view: 'land', i: 0, hide: false, names: 'full', on: null, err: '', busy: false, ready: false, q: '', cat: '', day: '', limit: 60 };
 let theme = 'receipt';
 try { const t = localStorage.getItem('theme'); if (THEMES[t]) theme = t; } catch {}
 const setTheme = (t) => { theme = t; document.body.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} };
