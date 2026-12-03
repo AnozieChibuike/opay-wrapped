@@ -1,8 +1,8 @@
-// Reads an OPay or Kuda .xlsx statement. Pure functions: no network, no storage.
+// Reads an OPay, Kuda or Moniepoint .xlsx statement. Pure functions: no network, no storage.
 import { unzipSync, strFromU8 } from '../vendor/fflate.js';
-import { checkTotals, kudaDate, kudaRow } from './banks.js';
+import { checkTotals, kudaDate, kudaRow, moniDate, moniRow } from './banks.js';
 
-export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF) and PalmPay (PDF).';
+export const UNKNOWN = 'We do not recognise this file. We can read statements from OPay (Excel or PDF), Kuda (Excel or PDF), PalmPay (PDF) and Moniepoint (Excel).';
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unxml = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) =>
@@ -58,6 +58,27 @@ function parseKuda(rows) {
   return st;
 }
 
+function parseMoniepoint(rows, h) {
+  const st = { bank: 'moniepoint', acct: '', name: '', wallet: [], savings: [], seen: [] };
+  const beside = (re) => { for (const r of rows.slice(0, h)) { const i = r.findIndex((c) => re.test(c || '')); if (i >= 0) return r.slice(i + 1).find((c) => c) || ''; } return ''; };
+  st.name = String(beside(/^account name:?$/i)).trim(); st.acct = String(beside(/^account number:?$/i)).replace(/\D/g, '');
+  const at = Object.fromEntries([['t', /^date$/i], ['type', /^transaction type$/i], ['amt', /^transaction amount/i], ['dr', /^settlement debit/i], ['cr', /^settlement credit/i], ['before', /^balance before/i], ['after', /^balance after/i], ['fee', /^charge/i], ['to', /^beneficiary$/i], ['toBank', /^beneficiary institution$/i], ['from', /^source$/i], ['fromBank', /^source institution$/i], ['desc', /^narration$/i]].map(([k, re]) => [k, rows[h].findIndex((c) => re.test(String(c || '').trim()))]));
+  if (Object.values(at).some((i) => i < 0)) throw new Error(UNKNOWN);
+  const bad = () => new Error('We could not read every payment in this Moniepoint statement, so the totals would be wrong. Please download it again and retry.');
+  const signed = (v) => { const s = String(v ?? '').replace(/[₦,\s]/g, ''); return /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(s) ? +s : NaN; };
+  for (const r of rows.slice(h + 1)) {
+    if (!r.some((c) => String(c || '').trim())) continue;
+    if (!String(r[at.t] || '').trim() && !num(r[at.dr]) && !num(r[at.cr])) continue; // a note under the table
+    const t = moniDate(r[at.t]), before = signed(r[at.before]), after = signed(r[at.after]);
+    if (!t) throw bad();
+    if (!num(r[at.dr]) && !num(r[at.cr]) && (Number.isNaN(before) || Number.isNaN(after))) continue; // failed, no money moved
+    if (!moniRow(st, { t, type: r[at.type], amt: num(r[at.amt]), dr: num(r[at.dr]), cr: num(r[at.cr]), before, after, fee: num(r[at.fee]), to: r[at.to], toBank: r[at.toBank], from: r[at.from], fromBank: r[at.fromBank], desc: r[at.desc] })) throw bad();
+  }
+  checkTotals(st, num(beside(/^total credits?:?$/i)), num(beside(/^total debits?:?$/i)));
+  if (!st.wallet.length) throw new Error('This Moniepoint statement has no payments in it. Download it again with a longer date range.');
+  return st;
+}
+
 export function parseStatement(bytes) {
   let files;
   try { files = unzipSync(bytes, { filter: (f) => /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(f.name) && f.originalSize < 150e6 }); }
@@ -69,6 +90,8 @@ export function parseStatement(bytes) {
   for (const key of Object.keys(files).filter((k) => k.includes('sheet') && k.includes('worksheets')).sort()) {
     const rows = sheetRows(strFromU8(files[key]), shared);
     if (rows.some((r) => r.some((c) => /^to\/from$/i.test(c || '')) && r.some((c) => /^category$/i.test(c || '')))) return parseKuda(rows);
+    const mh = rows.findIndex((r) => r.some((c) => /^settlement debit/i.test(c || '')) && r.some((c) => /^balance before/i.test(c || '')));
+    if (mh >= 0) return parseMoniepoint(rows, mh);
     const h = rows.findIndex((r) => r.some((c) => /trans\.?\s*date/i.test(c || '')));
     if (h < 0) continue;
     const head = rows[h].map((c) => String(c || ''));

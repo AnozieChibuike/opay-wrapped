@@ -27,6 +27,7 @@ export function parsePages(pages) {
   if (has(/^to\/from$/i) && has(/^date\/time$/i)) return parseKudaPages(pages);
   if (has(/^transaction detail$/i) && has(/^money in \(ngn\)$/i)) return parsePalmPages(pages);
   if (has(COLS[0][1]) && has(/^balance after/i)) return parseOpayPages(pages);
+  if (has(/terminal id/i) && has(/^settlement/i)) throw new Error('We cannot read Moniepoint PDFs yet. Please choose Excel when you download your Moniepoint statement.');
   throw new Error(UNKNOWN);
 }
 

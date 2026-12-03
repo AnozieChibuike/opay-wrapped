@@ -51,6 +51,7 @@ const HOW = {
   opay: ['Open OPay and go to <b>Transactions</b>.', 'Tap <b>Download</b> at the top right.', 'Set the time frame to <b>Custom</b>.', 'Set the start date to <b>01/01/26</b> and the end date to the most recent date.', 'Choose <b>Excel</b> or <b>PDF</b> as the file type.', 'OPay sends the statement to your email. Download it from there.', END],
   kuda: ['Open Kuda and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b> or <b>PDF</b>.', 'Download the statement to your phone.', END],
   palmpay: ['Open PalmPay and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>PDF</b>.', 'Download the statement to your phone.', END],
+  moniepoint: ['Open Moniepoint and find <b>Account statement</b>.', 'Set the dates from <b>1 January</b> to today.', 'Choose <b>Excel</b>. We cannot read Moniepoint PDFs yet.', 'Download the statement to your phone.', END],
 };
 const OPEN = { receipt: ['Your year in money', 'Where your money go?'], danfo: ['Enter with your change', 'Your money took a trip'], owambe: ['Wrapped for the celebrant', 'Who did you spray this year?'] };
 const LOADING = { receipt: 'Printing your year…', danfo: 'Bus is loading. Hold your change…', owambe: 'The MC is calling your name…' };
@@ -73,7 +74,7 @@ function land() {
   <div class="open"><p class="kicker">${OPEN[theme][0]}</p><h1>${words(OPEN[theme][1])}</h1></div>
   <div class="badge"><b>Your statement never leaves your phone. Turn off your data after loading the page to verify.</b><span id="net" role="status">${netText()}</span></div>
   ${tabs()}
-  ${S.bank === 'joint' ? '<p>Mix statements from OPay, Kuda and PalmPay, or use several from one bank. A payment that shows up in two files of the same account is counted once.</p>' : ''}
+  ${S.bank === 'joint' ? '<p>Mix statements from OPay, Kuda, PalmPay and Moniepoint, or use several from one bank. A payment that shows up in two files of the same account is counted once.</p>' : ''}
   ${fileList()}
   ${S.err ? `<p class="err" role="alert">${esc(S.err)}</p>` : ''}
   <button class="drop" data-a="pick" ${S.busy ? 'disabled' : ''}>${S.busy ? `<span class="spin" aria-hidden="true">${theme === 'danfo' ? BUS : ''}</span><span id="prog" role="status">${LOADING[theme]}</span>` : PICK()}</button>
